@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=7"/>
+  <link rel="stylesheet" href="style.css?v=8"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -64,7 +64,7 @@
       </div>
       <div class="dw-divider"></div>
       <div class="dw-col">
-        <div class="dw-label">📅 Расход</div>
+        <div class="dw-label" id="dw-today-label">📅 Расход</div>
         <div class="dw-val" id="dw-today">0 сўм</div>
       </div>
       <div class="dw-divider"></div>
@@ -97,6 +97,13 @@
       </div>
       <input id="customMarket" class="field" placeholder="Точка номи..." style="display:none; margin-top:8px"/>
       
+      <p class="card-title" style="margin-top:16px">📅 Сана (число)</p>
+      <div class="purchase-date-row">
+        <input type="date" id="purchaseDate" class="field" onchange="onPurchaseDateChange()"/>
+        <button type="button" class="date-today-btn" id="purchaseDateTodayBtn" onclick="resetPurchaseDateToToday()" style="display:none">Бугун</button>
+      </div>
+      <div id="purchaseDateNotice" class="purchase-date-notice" style="display:none"></div>
+
       <p class="card-title" style="margin-top:16px">💵 Нақд касса</p>
       <div class="cash-row">
         <div class="cash-display-box">
@@ -171,6 +178,7 @@
       <div class="section-head">
         <span class="section-icon cash-icon">💰</span>
         <span class="section-label">Нақд товар</span>
+        <span class="date-chip" id="cashDateChip"></span>
         <span class="count-badge cash-badge" id="cash-count">0</span>
       </div>
       <p class="hint-text">Формат: <code>Мош 10кг (15000) 150000</code> ёки <code>Кийим 80000</code></p>
@@ -191,7 +199,7 @@
     </div>
     
     <div class="finish-row">
-      <button class="finish-btn" onclick="finish()">✅ Тугатиш ва TG юбориш</button>
+      <button class="finish-btn" id="finishBtn" onclick="finish()">✅ Тугатиш ва TG юбориш</button>
       <button class="receipt-btn" onclick="showReceipt()" id="receiptBtn" style="display:none">🧾 Чек</button>
     </div>
     <pre id="report" class="report-box" style="display:none"></pre>
@@ -560,7 +568,7 @@
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
-<script src="firebase.js?v=3"></script>
-<script src="app.js?v=14"></script>
+<script src="firebase.js?v=4"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

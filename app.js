@@ -18,6 +18,7 @@ function getTG() {
 
 window.addEventListener("load", () => {
   const splash = document.getElementById("splash");
+  if (!splash) return;
   setTimeout(() => {
     splash.style.opacity = "0";
     setTimeout(() => splash.remove(), 600);
@@ -116,9 +117,81 @@ function toLocalDateStr(d = new Date()) {
 function today() {
   return toLocalDateStr();
 }
+function isValidDateStr(s) {
+  if (!s || typeof s !== "string") return false;
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const dt = new Date(y, mo - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+}
+function sortHistoryDesc(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.sort((a, b) => {
+    const ka = (a?.date || "") + (a?.time || "");
+    const kb = (b?.date || "") + (b?.time || "");
+    return kb.localeCompare(ka);
+  });
+}
+function getPurchaseDate() {
+  const el = document.getElementById("purchaseDate");
+  const val = el ? el.value.trim() : "";
+  return isValidDateStr(val) ? val : today();
+}
+function updatePurchaseDateUI() {
+  const d = getPurchaseDate();
+  const isToday = d === today();
+  const todayBtn = document.getElementById("purchaseDateTodayBtn");
+  if (todayBtn) todayBtn.style.display = isToday ? "none" : "";
+  const notice = document.getElementById("purchaseDateNotice");
+  if (notice) {
+    if (!isToday) {
+      notice.textContent = "📅 Нақд товарлар фақат " + fmtD(d) + " санасига ёзилади";
+      notice.style.display = "block";
+    } else {
+      notice.style.display = "none";
+    }
+  }
+  const chip = document.getElementById("cashDateChip");
+  if (chip) {
+    chip.textContent = "📅 " + fmtD(d);
+    chip.classList.toggle("custom-date", !isToday);
+  }
+  const finishBtn = document.getElementById("finishBtn");
+  if (finishBtn) {
+    finishBtn.textContent = isToday
+      ? "✅ Тугатиш ва TG юбориш"
+      : "✅ Тугатиш (" + fmtD(d) + ") ва TG юбориш";
+  }
+}
+function onPurchaseDateChange() {
+  const el = document.getElementById("purchaseDate");
+  if (el) {
+    const val = el.value.trim();
+    if (!val) {
+      el.value = today();
+    } else if (!isValidDateStr(val)) {
+      showToast("⚠️ Сана формати нотўғри");
+      el.value = today();
+    }
+  }
+  updatePurchaseDateUI();
+  updateDashboard();
+}
+function resetPurchaseDateToToday() {
+  const el = document.getElementById("purchaseDate");
+  if (el) el.value = today();
+  updatePurchaseDateUI();
+  updateDashboard();
+}
 window.today = today;
 window.toLocalDateStr = toLocalDateStr;
-const fmtD   = s => { if (!s) return "—"; const [y,m,d]=s.split("-"); return `${d}.${m}.${y}`; };
+window.getPurchaseDate = getPurchaseDate;
+const fmtD   = s => {
+  if (!s) return "—";
+  const parts = String(s).split("-");
+  return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : String(s);
+};
 const esc    = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 window.fmt = fmt;
 window.fmtD = fmtD;
@@ -156,7 +229,7 @@ function getMarket() {
    Webhook o'rniga polling ishlatamiz
 ══════════════════════════════════════════ */
 let _bzTgPollTimer = null;
-let _bzTgLastUpdate = 0;
+let _bzTgLastUpdate = +localStorage.getItem("bz_tg_last_update") || 0;
 
 function bzStartTgBot() {
   const token = localStorage.getItem("bz_tg_token");
@@ -190,6 +263,7 @@ async function bzTgPoll() {
 
     for (const update of data.result) {
       _bzTgLastUpdate = update.update_id;
+      localStorage.setItem("bz_tg_last_update", String(_bzTgLastUpdate));
       const msg = update.message;
       if (!msg || !msg.text) continue;
 
@@ -253,7 +327,7 @@ async function bzTgHandleMessage(msg, token) {
     const name  = match[1].trim();
     const kg    = match[2] ? parseFloat(match[2].replace(",", ".")) : null;
     const price = parseInt(match[3].replace(/[.,]/g,""), 10);
-    const unitPrice = (kg && kg > 0) ? Math.round(price / kg) : price;
+    const unitPrice = (kg && kg > 0) ? Math.round(price / kg) : null;
 
     // Deduct from cash balance
     const curCash = getCashBalance();
@@ -275,8 +349,9 @@ async function bzTgHandleMessage(msg, token) {
       todayEntry.cashTotal = (todayEntry.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
       todayEntry.spent = todayEntry.cashTotal;
       todayEntry.balance = newCash;
-      localStorage.setItem("bz_history", JSON.stringify(h));
       if (typeof bzSaveHistoryEntry === "function") bzSaveHistoryEntry(todayEntry);
+      sortHistoryDesc(h);
+      localStorage.setItem("bz_history", JSON.stringify(h));
     } else {
       // Yangi entry
       const newEntry = {
@@ -293,9 +368,10 @@ async function bzTgHandleMessage(msg, token) {
         balance: newCash,
         fbKey: null
       };
-      h.push(newEntry);
-      localStorage.setItem("bz_history", JSON.stringify(h));
       if (typeof bzSaveHistoryEntry === "function") bzSaveHistoryEntry(newEntry);
+      h.push(newEntry);
+      sortHistoryDesc(h);
+      localStorage.setItem("bz_history", JSON.stringify(h));
     }
 
     if (typeof renderHistory === "function") renderHistory();
@@ -478,7 +554,7 @@ function bzOpenCameraAI() {
     <div style="background:var(--card);border-radius:20px;padding:18px;width:100%;max-width:420px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
         <p style="font-weight:700;font-size:1rem;margin:0">📸 Tovarni surating</p>
-        <button onclick="document.getElementById('bzCameraModal').remove()" 
+        <button onclick="bzStopCamera(); document.getElementById('bzCameraModal')?.remove()" 
           style="border:none;background:var(--bg);border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:1rem">✕</button>
       </div>
       
@@ -617,22 +693,26 @@ async function bzAnalyzeImage(base64) {
     } catch(e) {}
 
     if (parsed && parsed.tovar) {
+      const safeName = esc(parsed.tovar);
+      const safeAttrName = safeName.replace(/"/g, "&quot;");
+      const safePrice = parseInt(String(parsed.narx || "").replace(/\D/g, ""), 10) || 0;
+      const safeIzoh = esc(parsed.izoh || "");
       resultText.innerHTML = 
-        "<b>" + parsed.tovar + "</b><br>" +
-        (parsed.narx ? "💰 Taxminiy narx: <b>" + fmt(parsed.narx) + " сўм</b><br>" : "") +
-        "<span style='font-size:.75rem;color:var(--text2)'>" + (parsed.izoh || "") + "</span>";
+        "<b>" + safeName + "</b><br>" +
+        (safePrice ? "💰 Taxminiy narx: <b>" + fmt(safePrice) + " сўм</b><br>" : "") +
+        "<span style='font-size:.75rem;color:var(--text2)'>" + safeIzoh + "</span>";
 
       // Tovar qo'shish tugmasi
-      if (parsed.tovar && parsed.narx) {
+      if (safePrice > 0) {
         resultBtns.innerHTML = `
-          <button onclick="bzCamAddItem('${parsed.tovar.replace(/'/g,"\\'")}', ${parsed.narx}, 'cash')"
+          <button data-name="${safeAttrName}" data-price="${safePrice}" onclick="bzCamAddItem(this.dataset.name, +this.dataset.price, 'cash')"
             style="width:100%;padding:10px;border-radius:10px;border:none;background:var(--blue);color:#fff;font-weight:600;cursor:pointer;font-family:inherit;font-size:.85rem">
-            💰 Саватга қўшиш (${fmt(parsed.narx)} сўм)
+            💰 Саватга қўшиш (${fmt(safePrice)} сўм)
           </button>
         `;
       }
     } else {
-      resultText.innerHTML = "<span style='color:var(--text2)'>" + (parsed?.izoh || "Mahsulot aniqlanmadi") + "</span>";
+      resultText.innerHTML = "<span style='color:var(--text2)'>" + esc(parsed?.izoh || "Mahsulot aniqlanmadi") + "</span>";
     }
   } catch(e) {
     resultText.innerHTML = "<span style='color:var(--red)'>❌ AI xato: " + e.message + "</span>";
@@ -651,6 +731,7 @@ function bzCamAddItem(name, price, type) {
       else if (typeof addCardItem === "function") addCardItem();
     }
   }
+  bzStopCamera();
   document.getElementById("bzCameraModal")?.remove();
   showToast("✅ " + name + " qo'shildi!");
   bzHaptic("success");
@@ -861,6 +942,8 @@ function bzAddSwipe(el, onLeft, onRight) {
 
 function bzAttachSwipes() {
   document.querySelectorAll(".hist-entry[data-idx]").forEach(el => {
+    if (el.dataset.swipeBound === "1") return;
+    el.dataset.swipeBound = "1";
     const idx = +el.getAttribute("data-idx");
     bzAddSwipe(
       el,
@@ -1095,6 +1178,7 @@ function addCash() {
   
   p.seq = itemSeq++;
   p.market = getMarket();
+  p.date = getPurchaseDate();
   cashItems.push(p);
   inp.value = "";
   inp.focus();
@@ -1525,17 +1609,25 @@ function finish() {
     return; 
   }
   
+  const dateInputEl = document.getElementById("purchaseDate");
+  const rawDateVal = dateInputEl ? dateInputEl.value.trim() : "";
+  if (rawDateVal && !isValidDateStr(rawDateVal)) {
+    showToast("⚠️ Санани тўғри танланг!");
+    return;
+  }
+
   const currentMarket = getMarket();
   const cashBalanceStart = getCashBalance();
   const cardBalanceStart = getCardBalance();
   const now = new Date();
-  const dateStr = now.toLocaleDateString("ru-RU", {day: "2-digit", month: "2-digit", year: "numeric"});
+  const selectedDate = getPurchaseDate();
+  const dateStr = fmtD(selectedDate);
   const timeStr = now.toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"});
   const note = getNote();
 
-  // Eski (market belgisi yo'q) tovarlarni joriy bozorga bog'laymiz
-  cashItems.forEach(it => { if (!it.market) it.market = currentMarket; });
-  cardItems.forEach(it => { if (!it.market) it.market = currentMarket; });
+  // Eski (market belgisi yo'q) tovarlarni joriy bozorga va tanlangan sanaga bog'laymiz
+  cashItems.forEach(it => { if (!it.market) it.market = currentMarket; it.date = selectedDate; });
+  cardItems.forEach(it => { if (!it.market) it.market = currentMarket; it.date = selectedDate; });
 
   // Tovarlarni bozorlar bo'yicha guruhlaymiz (birinchi qo'shilgan tartibda)
   const marketOrder = [];
@@ -1578,10 +1670,10 @@ function finish() {
   r += `💰 Обший: ${fmt(totalSpent)} сўм\n`;
   r += `✅ Қолди: ${fmt(totalRemain)} сўм`;
   if (marketOrder.length === 1) {
-    r += buildDebtSectionText(marketOrder[0], today());
+    r += buildDebtSectionText(marketOrder[0], selectedDate);
   } else {
     marketOrder.forEach(m => {
-      const debtText = buildDebtSectionText(m, today())
+      const debtText = buildDebtSectionText(m, selectedDate)
         .replace("Карзга товар олинмади", `${m}: карзга товар олинмади`)
         .replace("Карзга товар:", `${m} — карзга товар:`);
       r += debtText;
@@ -1605,7 +1697,7 @@ function finish() {
       cashTotal: mCashTotal, cardTotal: mCardTotal,
       spent: mCashTotal, balance: runningCash,
       cashItems: [...g.cash], cardItems: [...g.card],
-      date: today(), time: timeStr, note
+      date: selectedDate, time: timeStr, note
     });
   });
 
@@ -1618,7 +1710,7 @@ function finish() {
     balance: runningCash,
     cashItems: [...cashItems],
     cardItems: [...cardItems],
-    date: today(),
+    date: selectedDate,
     time: timeStr,
     note
   };
@@ -1638,14 +1730,19 @@ function finish() {
   
   sendTG(r);
 
+  const histMonthEl = document.getElementById("histMonth");
+  if (histMonthEl) histMonthEl.value = selectedDate.slice(0, 7);
+
   cashItems = [];
   cardItems = [];
   renderCash();
   renderCard();
+  if (dateInputEl) dateInputEl.value = today();
+  updatePurchaseDateUI();
   updateStats();
   clearNote();
   
-  showToast("✅ Тугатилди!");
+  showToast(selectedDate === today() ? "✅ Тугатилди!" : "✅ " + dateStr + " санасига сақланди!");
   launchConfetti();
   updateDashboard();
 }
@@ -1689,7 +1786,9 @@ function updateTgPill() {
 /* ── HISTORY ── */
 function saveHistory(entry) {
   const h = safeGetJSON("bz_history", []);
-  h.unshift(entry); if(h.length>300) h.splice(300);
+  h.unshift(entry);
+  sortHistoryDesc(h);
+  if (h.length > 300) h.splice(300);
   localStorage.setItem("bz_history", JSON.stringify(h));
 }
 
@@ -1777,6 +1876,11 @@ function clearHistSearch() {
   renderHistory();
 }
 
+function toggleHistMarketFilter(m) {
+  window._histMktFilter = (m === window._histMktFilter ? "" : m);
+  renderHistory();
+}
+
 function renderHistory() {
   const h   = safeGetJSON("bz_history", []);
   const monEl = document.getElementById("histMonth");
@@ -1793,7 +1897,11 @@ function renderHistory() {
   const allMkts = [...new Set(h.map(e=>e.market).filter(Boolean))];
   const mf = document.getElementById("histMarketFilter");
   if (mf) {
-    mf.innerHTML = allMkts.map(m=>`<button onclick="window._histMktFilter='${m}'===window._histMktFilter?'':'${m}';renderHistory()" style="padding:5px 12px;border-radius:99px;border:none;font-size:.75rem;font-weight:600;cursor:pointer;font-family:inherit;background:${selMkt===m?'var(--blue)':'var(--bg)'};color:${selMkt===m?'#fff':'var(--text2)'}">${m}</button>`).join("");
+    mf.innerHTML = allMkts.map(m => {
+      const safeM = esc(m);
+      const attrM = safeM.replace(/"/g, "&quot;");
+      return `<button data-market="${attrM}" onclick="toggleHistMarketFilter(this.dataset.market)" style="padding:5px 12px;border-radius:99px;border:none;font-size:.75rem;font-weight:600;cursor:pointer;font-family:inherit;background:${selMkt===m?'var(--blue)':'var(--bg)'};color:${selMkt===m?'#fff':'var(--text2)'}">${safeM}</button>`;
+    }).join("");
   }
 
   const cont = document.getElementById("histList");
@@ -1919,7 +2027,7 @@ function renderHistory() {
       <div class="stat-chip blue"><span class="sc-label">Жами харажат</span><span class="sc-val">${fmt(total)} сўм</span></div>
       <div class="stat-chip orange"><span class="sc-label">Ўртача закупка</span><span class="sc-val">${fmt(avg)} сўм</span></div>
       <div class="stat-chip green"><span class="sc-label">Закупка сони</span><span class="sc-val">${filt.length} та</span></div>
-      <div class="stat-chip purple"><span class="sc-label">Энг кўп бозор</span><span class="sc-val">${topMkt?topMkt[0]:"—"}</span></div>
+      <div class="stat-chip purple"><span class="sc-label">Энг кўп бозор</span><span class="sc-val">${topMkt?esc(topMkt[0]):"—"}</span></div>
     `;
   } else if (statsCard) {
     statsCard.style.display = "none";
@@ -2040,13 +2148,17 @@ function editHistMarketByIndex(realIdx) {
   modal.innerHTML = `
     <div style="background:var(--card);border-radius:20px 20px 0 0;padding:20px;width:100%;max-width:480px;max-height:70vh;overflow-y:auto">
       <p style="font-weight:700;font-size:1rem;margin:0 0 4px">✏️ Точкани ўзгартириш</p>
-      <p style="color:var(--text2);font-size:.8rem;margin:0 0 14px">Ҳозирги: <b style="color:var(--orange)">${esc(e.market)}</b> · ${e.date}</p>
+      <p style="color:var(--text2);font-size:.8rem;margin:0 0 14px">Ҳозирги: <b style="color:var(--orange)">${esc(e.market)}</b> · ${fmtD(e.date)}</p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
-        ${markets.map(m => `
-          <button onclick="confirmEditMarket(${realIdx},'${m.replace(/'/g,"\\'")}',this)"
+        ${markets.map(m => {
+          const safeM = esc(m);
+          const attrM = safeM.replace(/"/g, "&quot;");
+          return `
+          <button data-market="${attrM}" onclick="confirmEditMarket(${realIdx},this.dataset.market,this)"
             style="padding:12px;border-radius:12px;border:2px solid ${m===e.market?'var(--orange)':'var(--border)'};background:${m===e.market?'var(--orange-bg)':'var(--card)'};font-size:.85rem;font-weight:600;cursor:pointer;color:var(--text);font-family:inherit">
-            ${m}
-          </button>`).join("")}
+            ${safeM}
+          </button>`;
+        }).join("")}
       </div>
       <div style="display:flex;gap:8px">
         <input id="editMarketInp" class="field" placeholder="Бошқа бозор номи..." style="flex:1" value=""/>
@@ -2124,7 +2236,10 @@ function editHistEntry(idx) {
   modal.innerHTML = `
     <div style="background:var(--card);border-radius:20px 20px 0 0;padding:18px 16px 30px;width:100%;max-width:480px;max-height:90vh;overflow-y:auto">
       <p style="font-weight:700;font-size:1rem;margin:0 0 2px">✏️ Ёзувни таҳрирлаш</p>
-      <p style="color:var(--text2);font-size:.78rem;margin:0 0 14px">${e.date||''} · ${esc(e.market||'')}</p>
+      <p style="color:var(--text2);font-size:.78rem;margin:0 0 14px">${fmtD(e.date)} · ${esc(e.market||'')}</p>
+
+      <label style="font-size:.75rem;color:var(--text2);font-weight:600">📅 Сана</label>
+      <input type="date" class="field" id="eh-date" style="margin-bottom:10px" value="${esc(e.date||today())}"/>
 
       <label style="font-size:.75rem;color:var(--text2);font-weight:600">📝 Изоҳ</label>
       <input class="field" id="eh-note" style="margin-bottom:12px" placeholder="Изоҳ..." value="${esc(e.note||'')}"/>
@@ -2149,6 +2264,17 @@ function saveHistEntry(idx) {
   if (!h[idx]) return;
   const e = h[idx];
 
+  // Sana
+  const dateEl = document.getElementById("eh-date");
+  if (dateEl) {
+    const newDate = dateEl.value.trim();
+    if (!isValidDateStr(newDate)) {
+      showToast("⚠️ Санани тўғри танланг!");
+      return;
+    }
+    e.date = newDate;
+  }
+
   // Izoh
   const noteEl = document.getElementById("eh-note");
   if (noteEl) e.note = noteEl.value.trim();
@@ -2159,10 +2285,10 @@ function saveHistEntry(idx) {
     const kgEl    = document.getElementById(`c-kg-${i}`);
     const priceEl = document.getElementById(`c-price-${i}`);
     const totalEl = document.getElementById(`c-total-${i}`);
-    if (nameEl)  item.name       = nameEl.value.trim();
+    if (nameEl && nameEl.value.trim()) item.name = nameEl.value.trim();
     if (kgEl)    item.kg         = kgEl.value ? +kgEl.value : "";
     if (priceEl) item.unitPrice  = +priceEl.value || 0;
-    if (totalEl) item.totalPrice = +totalEl.value || item.totalPrice;
+    if (totalEl && +totalEl.value > 0) item.totalPrice = +totalEl.value;
   });
 
   // Karta tovarlar
@@ -2171,23 +2297,23 @@ function saveHistEntry(idx) {
     const kgEl    = document.getElementById(`d-kg-${i}`);
     const priceEl = document.getElementById(`d-price-${i}`);
     const totalEl = document.getElementById(`d-total-${i}`);
-    if (nameEl)  item.name       = nameEl.value.trim();
+    if (nameEl && nameEl.value.trim()) item.name = nameEl.value.trim();
     if (kgEl)    item.kg         = kgEl.value ? +kgEl.value : "";
     if (priceEl) item.unitPrice  = +priceEl.value || 0;
-    if (totalEl) item.totalPrice = +totalEl.value || item.totalPrice;
+    if (totalEl && +totalEl.value > 0) item.totalPrice = +totalEl.value;
   });
 
   // Yangilangan jami
   e.cashTotal = (e.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
   e.cardTotal = (e.cardItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
   e.spent     = e.cashTotal;
-  e.balance   = (e.cashBalance ?? 0) - e.cashTotal;
+  e.balance   = (e.cashBalance ?? e.kassa ?? 0) - e.cashTotal;
 
   h[idx] = e;
-  localStorage.setItem("bz_history", JSON.stringify(h));
-
-  // Firebase ga yuborish
+  // Firebase ga yuborish (fbKey localStorage ga saqlanishi uchun oldin)
   if (typeof bzSaveHistoryEntry === "function") bzSaveHistoryEntry(e);
+  sortHistoryDesc(h);
+  localStorage.setItem("bz_history", JSON.stringify(h));
 
   document.getElementById("editHistModal")?.remove();
   renderHistory();
@@ -2205,7 +2331,7 @@ function buildEntryReport(e) {
   const totalSpent   = cashTotal + cardTotal;
   const totalRemain  = e.balance!=null ? (e.balance + (cardBalance - cardTotal)) : (totalBalance - totalSpent);
 
-  let r = `Расход · ${e.date||""}\n`;
+  let r = `Расход · ${fmtD(e.date)}\n`;
   r += `📍 Точка: ${e.market||""}\n`;
   r += `💰 Касса: ${fmt(totalBalance)} сўм\n`;
   r += `\n`;
@@ -2253,7 +2379,7 @@ function filteredHist() {
   if (period==="week") {
     const wa = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
     const waStr = `${wa.getFullYear()}-${String(wa.getMonth()+1).padStart(2,"0")}-${String(wa.getDate()).padStart(2,"0")}`;
-    return h.filter(e=>e.date>=waStr);
+    return h.filter(e => e.date && e.date >= waStr);
   }
   if (period==="month"){
     const m = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
@@ -2295,7 +2421,7 @@ function updateCharts() {
     byMkt[m]=(byMkt[m]||0)+(e.spent||e.cashTotal||0)+(e.cardTotal||0);
   });
   const mkts = Object.keys(byMkt);
-  if (pieInst) pieInst.destroy();
+  if (pieInst) { pieInst.destroy(); pieInst = null; }
   if (!mkts.length) return;
   const palette = ["#2563eb","#16a34a","#ea580c","#7c3aed","#dc2626","#0891b2","#f59e0b","#10b981","#6366f1","#ec4899"];
   const mktColors = mkts.map((_, i) => palette[i % palette.length]);
@@ -2316,10 +2442,13 @@ function updateCharts() {
 }
 
 /* ── TOAST ── */
+let _toastTimer = null;
 function showToast(msg) {
   const t = document.getElementById("toast");
+  if (!t) return;
+  clearTimeout(_toastTimer);
   t.textContent = msg; t.classList.add("show");
-  setTimeout(()=>t.classList.remove("show"), 2500);
+  _toastTimer = setTimeout(()=>t.classList.remove("show"), 2500);
 }
 
 /* ══════════════════════════════════════════
@@ -2519,8 +2648,7 @@ function renderTopExpenses() {
 let currentReportScope = "month";
 
 function openReportModal(scope = "month") {
-  currentReportScope = scope;
-  renderReportContent(scope);
+  switchReportScope(scope);
   const modal = document.getElementById("reportModal");
   if (modal) modal.classList.add("open");
 }
@@ -2629,13 +2757,13 @@ function triggerPrintReport() {
   const rowsHtml = filtered.map((e, idx) => {
     const sp = (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0);
     const items = [...(e.cashItems||[]), ...(e.cardItems||[])]
-      .map(i => `${i.name}${i.kg ? " ("+i.kg+"кг)" : ""} - ${fmt(i.totalPrice)} сўм`)
+      .map(i => `${esc(i.name)}${i.kg ? " ("+esc(i.kg)+"кг)" : ""} - ${fmt(i.totalPrice)} сўм`)
       .join(", ");
     return `
       <tr>
         <td style="border:1px solid #ddd;padding:6px;text-align:center">${idx+1}</td>
-        <td style="border:1px solid #ddd;padding:6px;white-space:nowrap">${e.date} ${e.time||""}</td>
-        <td style="border:1px solid #ddd;padding:6px">${e.market||"—"}</td>
+        <td style="border:1px solid #ddd;padding:6px;white-space:nowrap">${esc(e.date)} ${esc(e.time||"")}</td>
+        <td style="border:1px solid #ddd;padding:6px">${esc(e.market||"—")}</td>
         <td style="border:1px solid #ddd;padding:6px;text-align:right;font-weight:bold">${fmt(sp)} сўм</td>
         <td style="border:1px solid #ddd;padding:6px;font-size:9pt">${items || "—"}</td>
       </tr>
@@ -2645,9 +2773,9 @@ function triggerPrintReport() {
   const debtsHtml = debts.map((d, idx) => `
     <tr>
       <td style="border:1px solid #ddd;padding:6px;text-align:center">${idx+1}</td>
-      <td style="border:1px solid #ddd;padding:6px">${d.date}</td>
-      <td style="border:1px solid #ddd;padding:6px;font-weight:bold">${d.who||"—"}</td>
-      <td style="border:1px solid #ddd;padding:6px">${d.name} ${d.kg ? "("+d.kg+"кг)" : ""}</td>
+      <td style="border:1px solid #ddd;padding:6px">${esc(d.date)}</td>
+      <td style="border:1px solid #ddd;padding:6px;font-weight:bold">${esc(d.who||"—")}</td>
+      <td style="border:1px solid #ddd;padding:6px">${esc(d.name)} ${d.kg ? "("+esc(d.kg)+"кг)" : ""}</td>
       <td style="border:1px solid #ddd;padding:6px;text-align:right;font-weight:bold;color:#c00">${fmt(d.totalPrice)} сўм</td>
     </tr>
   `).join("");
@@ -2836,15 +2964,24 @@ function importJSON() {
 
         // Тарихни бирлаштириш (дубликатсиз)
         const mergedHistory = [...existing.history];
+        const addedHistory = [];
         (data.history || []).forEach(newEntry => {
           const dup = mergedHistory.find(e => e.date === newEntry.date && e.time === newEntry.time && e.market === newEntry.market);
-          if (!dup) mergedHistory.push(newEntry);
+          if (!dup) {
+            mergedHistory.push(newEntry);
+            addedHistory.push(newEntry);
+          }
         });
+        sortHistoryDesc(mergedHistory);
 
         // Қарзларни бирлаштириш (id бўйича)
         const mergedDebts = [...existing.debts];
+        const addedDebts = [];
         (data.debts || []).forEach(newDebt => {
-          if (!mergedDebts.find(d => d.id === newDebt.id)) mergedDebts.push(newDebt);
+          if (!mergedDebts.find(d => d.id === newDebt.id)) {
+            mergedDebts.push(newDebt);
+            addedDebts.push(newDebt);
+          }
         });
 
         // Шаблонларни бирлаштириш
@@ -2852,6 +2989,11 @@ function importJSON() {
         (data.templates || []).forEach(t => {
           if (!mergedTmpl.find(x => x.name === t.name)) mergedTmpl.push(t);
         });
+
+        // Firebase га янги ёзувларни сақлаш (fbKey localStorage га тушиши учун олдин)
+        if (typeof bzSaveHistoryEntry === "function") addedHistory.forEach(entry => bzSaveHistoryEntry(entry));
+        if (typeof bzSaveDebt === "function") addedDebts.forEach(debt => bzSaveDebt(debt));
+        if (mergedTmpl.length > existing.templates.length && typeof bzSaveTemplates === "function") bzSaveTemplates(mergedTmpl);
 
         localStorage.setItem("bz_history",   JSON.stringify(mergedHistory));
         localStorage.setItem("bz_debts",     JSON.stringify(mergedDebts));
@@ -2867,7 +3009,7 @@ function importJSON() {
         if (cardIncEl) cardIncEl.value = fmt(getCardBalance()) + " сўм";
 
         renderTemplates(); loadAllDebts(); renderAllDebts(); updateStats();
-        updateTgPill(); renderHistory();
+        updateTgPill(); renderHistory(); updateDashboard();
         showToast(`✅ Тикланди! Тарих: +${mergedHistory.length - existing.history.length} та, Қарз: +${mergedDebts.length - existing.debts.length} та`);
       } catch(err) {
         showToast("❌ Хатолик: " + err.message);
@@ -2915,13 +3057,19 @@ async function enableNotifications() {
   showToast("🔔 Эслатма ёқилди! Ҳар куни " + time + " да");
 }
 
+let _notifTimer = null;
+
 function disableNotifications() {
   localStorage.setItem("bz_notif_enabled", "0");
+  clearTimeout(_notifTimer);
+  _notifTimer = null;
   updateNotifUI();
   showToast("🔕 Эслатма ўчирилди");
 }
 
 function scheduleNotification(timeStr) {
+  clearTimeout(_notifTimer);
+  _notifTimer = null;
   // Бугун учун вақт ҳисоблаш
   const [h, m] = timeStr.split(":").map(Number);
   const now    = new Date();
@@ -2935,7 +3083,7 @@ function scheduleNotification(timeStr) {
     ? `🛒 Бозорга бориш вақти! Шаблонда ${templates.length} та товар бор.`
     : "🛒 Бугун бозорга боришни унутманг!";
 
-  setTimeout(() => {
+  _notifTimer = setTimeout(() => {
     if (Notification.permission === "granted" && localStorage.getItem("bz_notif_enabled") === "1") {
       new Notification("BOZORLIK 🛒", { body: msg, icon: "icon-192.png" });
       // Кейинги кун учун қайта режалаштириш
@@ -3037,20 +3185,20 @@ function showReceipt() {
   const cashLines = (d.cashItems || []).map((it, i) =>
     `<tr>
       <td>${i+1}. ${esc(it.name)}${it.kg ? " " + it.kg + "кг" : ""}</td>
-      <td style="text-align:right;white-space:nowrap">${it.unitPrice ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
+      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
     </tr>`).join("");
 
   const cardLines = (d.cardItems || []).map((it, i) =>
     `<tr style="color:var(--purple)">
       <td>💳 ${i+1}. ${esc(it.name)}${it.kg ? " " + it.kg + "кг" : ""}</td>
-      <td style="text-align:right;white-space:nowrap">${it.unitPrice ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
+      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
     </tr>`).join("");
 
   document.getElementById("receiptContent").innerHTML = `
     <div class="receipt-header">
       <div class="receipt-logo">🛒</div>
       <div class="receipt-title">BOZORLIK</div>
-      <div class="receipt-sub">${esc(d.market)} · ${d.date} ${d.time || ""}</div>
+      <div class="receipt-sub">${esc(d.market)} · ${fmtD(d.date)} ${d.time || ""}</div>
     </div>
     <div class="receipt-divider">────────────────────</div>
     ${cashLines ? `<div style="font-size:.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">💰 НАҚД</div><table class="receipt-table">${cashLines}</table>` : ""}
@@ -3081,7 +3229,7 @@ async function shareReceipt() {
   const cardLines = (d.cardItems || []).map((it, i) =>
     `💳${i+1}. ${it.name}${it.kg ? " " + it.kg + "кг" : ""}${it.unitPrice ? " (" + fmt(it.unitPrice) + ")" : ""} — ${fmt(it.totalPrice)} сўм`).join("\n");
 
-  let text = `🧾 ЧЕК — BOZORLIK\n📍 ${d.market} · ${d.date} ${d.time||""}\n${"─".repeat(24)}\n`;
+  let text = `🧾 ЧЕК — BOZORLIK\n📍 ${d.market} · ${fmtD(d.date)} ${d.time||""}\n${"─".repeat(24)}\n`;
   if (cashLines) text += `💰 НАҚД:\n${cashLines}\n`;
   if (cardLines) text += `\n💳 КАРТА:\n${cardLines}\n`;
   text += `${"─".repeat(24)}\n`;
@@ -3119,9 +3267,10 @@ function updateDashboard() {
   const card  = getCardBalance();
   const h     = safeGetJSON("bz_history", []);
 
-  // Бугунги умумий расход (нақд + карта)
-  const todayStr   = today();
-  const todaySpent = h.filter(e => e.date === todayStr)
+  // Танланган сана бўйича умумий расход (нақд + карта)
+  const targetDate = getPurchaseDate();
+  const isToday    = targetDate === today();
+  const daySpent   = h.filter(e => e.date === targetDate)
                       .reduce((s, e) => s + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0), 0);
 
   // Охирги бозор
@@ -3133,15 +3282,17 @@ function updateDashboard() {
   }) : null;
   const lastMkt = last ? (last.market || "—") + " " + fmtD(last.date) : "—";
 
-  const kwEl   = document.getElementById("dw-kassa");
-  const cardEl = document.getElementById("dw-card");
-  const twEl   = document.getElementById("dw-today");
-  const lwEl   = document.getElementById("dw-last");
+  const kwEl    = document.getElementById("dw-kassa");
+  const cardEl  = document.getElementById("dw-card");
+  const twLblEl = document.getElementById("dw-today-label");
+  const twEl    = document.getElementById("dw-today");
+  const lwEl    = document.getElementById("dw-last");
 
-  if (kwEl)   kwEl.textContent   = fmt(kassa) + " сўм";
-  if (cardEl) cardEl.textContent = fmt(card)  + " сўм";
-  if (twEl)   twEl.textContent   = fmt(todaySpent) + " сўм";
-  if (lwEl)   lwEl.textContent   = lastMkt;
+  if (kwEl)    kwEl.textContent    = fmt(kassa) + " сўм";
+  if (cardEl)  cardEl.textContent  = fmt(card)  + " сўм";
+  if (twLblEl) twLblEl.textContent = isToday ? "📅 Расход" : "📅 " + fmtD(targetDate).slice(0, 5) + " расход";
+  if (twEl)    twEl.textContent    = fmt(daySpent) + " сўм";
+  if (lwEl)    lwEl.textContent    = lastMkt;
 }
 
 /* ══════════════════════════════════════════
@@ -3427,6 +3578,7 @@ async function bzProcessAiAgent(query) {
   const hist = safeGetJSON("bz_history", []);
   const debts = safeGetJSON("bz_debts", []);
   const cashBal = typeof getCashBalance === "function" ? getCashBalance() : 0;
+  const cardBal = typeof getCardBalance === "function" ? getCardBalance() : 0;
   const t = today();
 
   // 1. BUYRUQ: Tovar qo'shish (barcha xaridlar kassa/savatchaga qo'shiladi)
@@ -3521,11 +3673,11 @@ async function bzProcessAiAgent(query) {
     const totalAll = Object.values(mktMap).reduce((a,b)=>a+b,0);
     const pct = totalAll > 0 ? Math.round((top[1] / totalAll) * 100) : 0;
 
-    let list = sorted.map(([m, s]) => `• 📍 <b>${m}:</b> ${fmt(s)} сўм (${Math.round((s/totalAll)*100)}%)`).join("<br>");
+    let list = sorted.map(([m, s]) => `• 📍 <b>${esc(m)}:</b> ${fmt(s)} сўм (${Math.round((s/totalAll)*100)}%)`).join("<br>");
 
     return `
       <b>📍 Savdo nuqtalari (Bozorlar) tahlili:</b><br><br>
-      Eng ko'p mablag' <b>${top[0]}</b> bozoriga sarflangan (${fmt(top[1])} сўм, umumiy xarajatning ${pct}% qismi).<br><br>
+      Eng ko'p mablag' <b>${esc(top[0])}</b> bozoriga sarflangan (${fmt(top[1])} сўм, umumiy xarajatning ${pct}% qismi).<br><br>
       <b>Tochkalar bo'yicha taqsimot:</b><br>${list}
     `;
   }
@@ -4103,6 +4255,9 @@ document.addEventListener("keydown", e => {
 document.addEventListener("DOMContentLoaded", () => {
   initDark();
   updateTgPill();
+  const purchaseDateEl = document.getElementById("purchaseDate");
+  if (purchaseDateEl) purchaseDateEl.value = today();
+  updatePurchaseDateUI();
   const debtDateEl = document.getElementById("debtDate");
   if (debtDateEl) debtDateEl.value = today();
   const histMonthEl = document.getElementById("histMonth");

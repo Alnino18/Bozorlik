@@ -1,4 +1,4 @@
-const CACHE = "bozorlik-v34";
+const CACHE = "bozorlik-v35";
 
 self.addEventListener("install", event => {
   self.skipWaiting();
@@ -7,9 +7,9 @@ self.addEventListener("install", event => {
       return cache.addAll([
         "./",
         "./index.html",
-        "./style.css?v=7",
-        "./firebase.js?v=3",
-        "./app.js?v=14",
+        "./style.css?v=8",
+        "./firebase.js?v=4",
+        "./app.js?v=15",
         "./manifest.json",
         "./icon-192.png",
         "./icon-512.png",
@@ -33,6 +33,21 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
+
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request)
+        .then(res => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then(cache => cache.put("./index.html", copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match("./index.html"))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then(response => {

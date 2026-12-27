@@ -155,6 +155,16 @@ function bzRef(path) {
 }
 
 // ─── 6. REAL-TIME LISTENERS ──────────────────────────────────────────────────
+function bzSafeJSON(key, def) {
+  try {
+    const v = localStorage.getItem(key);
+    return v !== null ? JSON.parse(v) : def;
+  } catch (e) {
+    console.warn("bzSafeJSON parse error for " + key, e);
+    return def;
+  }
+}
+
 function bzStartListeners() {
 
   // 6.1 Balanslar
@@ -185,7 +195,7 @@ function bzStartListeners() {
     // Avval oxirgi 500 tasini yuklaymiz — tezroq ishlaydi
     histRef.limitToLast(500).on("value", snap => {
       const d = snap.val();
-      const localHist = JSON.parse(localStorage.getItem("bz_history") || "[]");
+      const localHist = bzSafeJSON("bz_history", []);
       if (!d) {
         if (localHist.length > 0) {
           localHist.forEach(entry => bzSaveHistoryEntry(entry));
@@ -200,7 +210,7 @@ function bzStartListeners() {
           (localEntry.fbKey && m.fbKey === localEntry.fbKey) ||
           (localEntry.date === m.date && localEntry.time === m.time && localEntry.market === m.market)
         );
-        if (!exists) {
+        if (!exists && !localEntry.fbKey) {
           merged.push(localEntry);
           bzSaveHistoryEntry(localEntry);
         }
@@ -231,7 +241,7 @@ function bzStartListeners() {
   if (debtRef) {
     debtRef.on("value", snap => {
       const d = snap.val();
-      const localDebts = JSON.parse(localStorage.getItem("bz_debts") || "[]");
+      const localDebts = bzSafeJSON("bz_debts", []);
       if (!d) {
         if (localDebts.length > 0) {
           localDebts.forEach(debt => bzSaveDebt(debt));
@@ -258,7 +268,7 @@ function bzStartListeners() {
   if (tmplRef) {
     tmplRef.on("value", snap => {
       const d = snap.val();
-      const localTmpl = JSON.parse(localStorage.getItem("bz_templates") || "[]");
+      const localTmpl = bzSafeJSON("bz_templates", []);
       if (!d) {
         if (localTmpl.length > 0) {
           bzSaveTemplates(localTmpl);
@@ -391,8 +401,8 @@ function bzPatchFunctions() {
   const _saveHistory = window.saveHistory;
   if (typeof _saveHistory === "function") {
     window.saveHistory = function(entry) {
-      _saveHistory(entry);
       bzSaveHistoryEntry(entry);
+      _saveHistory(entry);
     };
   }
 
@@ -401,11 +411,11 @@ function bzPatchFunctions() {
   if (typeof _addDebt === "function") {
     window.addDebt = function() {
       // Oldingi holat
-      const prevDebts = JSON.parse(localStorage.getItem("bz_debts") || "[]");
+      const prevDebts = bzSafeJSON("bz_debts", []);
       const prevLen = prevDebts.length;
       const res = _addDebt();
       // Yangi holatni olish
-      const newDebts = JSON.parse(localStorage.getItem("bz_debts") || "[]");
+      const newDebts = bzSafeJSON("bz_debts", []);
       if (newDebts.length > prevLen) {
         const newDebt = newDebts[newDebts.length - 1];
         bzSaveDebt(newDebt);
@@ -420,7 +430,7 @@ function bzPatchFunctions() {
   const _deleteAllDebt = window.deleteAllDebt;
   if (typeof _deleteAllDebt === "function") {
     window.deleteAllDebt = function(idx) {
-      const arr = window.allDebtsArray || JSON.parse(localStorage.getItem("bz_debts") || "[]");
+      const arr = window.allDebtsArray || bzSafeJSON("bz_debts", []);
       const debt = arr[idx];
       const res = _deleteAllDebt(idx);
       if (res !== false && debt) {
@@ -436,7 +446,7 @@ function bzPatchFunctions() {
     window.deleteSelectedAllDebts = function() {
       const selected = typeof getAllSelectedDebtIndexes === "function"
         ? getAllSelectedDebtIndexes() : [];
-      const arr = window.allDebtsArray || JSON.parse(localStorage.getItem("bz_debts") || "[]");
+      const arr = window.allDebtsArray || bzSafeJSON("bz_debts", []);
       const toDelete = selected.map(i => arr[i]).filter(Boolean);
       const res = _deleteSelectedAllDebts();
       if (res !== false) {
@@ -509,7 +519,7 @@ function bzPatchFunctions() {
   if (typeof _confirmEditMarket === "function") {
     window.confirmEditMarket = function(idx, newMarket, btn) {
       // app.js idx ni ishlatadi — history arraydan to'g'ri entry ni olamiz
-      const h = JSON.parse(localStorage.getItem("bz_history") || "[]");
+      const h = bzSafeJSON("bz_history", []);
       const entry = h[idx];
       const fbKey = entry && entry.fbKey;
       _confirmEditMarket(idx, newMarket, btn);
