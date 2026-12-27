@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=10"/>
+  <link rel="stylesheet" href="style.css?v=11"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -647,13 +647,13 @@
     </div>
     <div id="debtPayInfo" class="modal-hint"></div>
     <label class="field-label">Тўлов суммаси (сўм)</label>
-    <input type="number" id="debtPayAmount" class="field" placeholder="Масалан: 200000"/>
+    <input type="number" id="debtPayAmount" class="field" placeholder="Масалан: 200000" onkeydown="if(event.key==='Enter')confirmDebtPayment()"/>
     <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;color:var(--text);margin:4px 0 10px;cursor:pointer">
       <input type="checkbox" id="debtPayFromCash" checked style="width:18px;height:18px;accent-color:var(--blue)"/>
       Нақд кассадан ечиш
     </label>
     <label class="field-label">Изоҳ (ихтиёрий)</label>
-    <input type="text" id="debtPayNote" class="field" placeholder="Аванс / тўлиқ тўлов..."/>
+    <input type="text" id="debtPayNote" class="field" placeholder="Аванс / тўлиқ тўлов..." onkeydown="if(event.key==='Enter')confirmDebtPayment()"/>
     <div class="modal-btns">
       <button type="button" class="modal-cancel" onclick="closeDebtPayModal()">Бекор</button>
       <button type="button" class="modal-save" style="background:var(--green)" onclick="confirmDebtPayment()">✅ Тўлаш</button>
@@ -688,7 +688,7 @@
       </div>
       <div class="two-col" style="margin-top:6px">
         <input type="tel" id="supPhone" class="field" placeholder="Телефон (+998...)" style="margin-bottom:0"/>
-        <input type="text" id="supNote" class="field" placeholder="Раста / изоҳ" style="margin-bottom:0"/>
+        <input type="text" id="supNote" class="field" placeholder="Раста / изоҳ" style="margin-bottom:0" onkeydown="if(event.key==='Enter')addSupplier()"/>
       </div>
       <button type="button" class="modal-save" style="width:100%;margin-top:8px;padding:10px" onclick="addSupplier()">➕ Сотувчи қўшиш</button>
     </div>
@@ -719,7 +719,7 @@
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
-<script src="firebase.js?v=6"></script>
-<script src="app.js?v=17"></script>
+<script src="firebase.js?v=7"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

@@ -87,6 +87,14 @@ let _activeOrderId = null;
 let _payingDebtIdx = null;
 let _debtWhoManual = false;
 let _debtWhoAutoFilled = false;
+let _bzLastId = 0;
+function bzNextId() {
+  const n = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  _bzLastId = Math.max(_bzLastId + 1, n);
+  return _bzLastId;
+}
+window.bzNextId = bzNextId;
+
 let itemSeq = 0;
 let period    = "week";
 let barInst   = null;
@@ -1210,20 +1218,26 @@ function currentTabIndex() {
 
 function initSwipe() {
   const el = document.querySelector(".main-scroll");
-  let startX = 0, startY = 0, moved = false;
+  if (!el) return;
+  let startX = 0, startY = 0, moved = false, ignore = false;
 
   el.addEventListener("touchstart", e => {
+    ignore = Boolean(
+      document.querySelector(".modal-bg.open") ||
+      (e.target && e.target.closest && e.target.closest(".hist-entry, .quick-chips-scroll, .ai-chips-scroll, .extra-chips, input, textarea, select"))
+    );
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
     moved  = false;
   }, { passive: true });
 
   el.addEventListener("touchmove", e => {
+    if (ignore) return;
     moved = true;
   }, { passive: true });
 
   el.addEventListener("touchend", e => {
-    if (!moved) return;
+    if (ignore || !moved) return;
     const dx = e.changedTouches[0].clientX - startX;
     const dy = e.changedTouches[0].clientY - startY;
 
@@ -1344,7 +1358,7 @@ function addCash() {
   // Агар Заказ рўйхатидан олинган бўлса, автоматик бажарилди деб белгилаймиз
   if (_activeOrderId !== null) {
     const orders = getOrders();
-    const ord = orders.find(o => o.id === _activeOrderId);
+    const ord = orders.find(o => String(o.id) === String(_activeOrderId));
     if (ord) {
       ord.done = true;
       ord.boughtPrice = p.totalPrice;
@@ -1456,8 +1470,10 @@ function renderCard() {
   const lastEl = document.getElementById(`card-row-${cnt - 1}`);
   animateItemAdd(lastEl);
   const total = cardItems.reduce((s,it)=>s+it.totalPrice,0);
-  document.getElementById("cardSub").style.display = "block";
-  document.getElementById("cardSubVal").textContent = fmt(total);
+  const sub = document.getElementById("cardSub");
+  const subVal = document.getElementById("cardSubVal");
+  if (sub) sub.style.display = "block";
+  if (subVal) subVal.textContent = fmt(total);
 }
 function addDebt() {
   bzHaptic("medium");
@@ -1474,7 +1490,8 @@ function addDebt() {
     showToast("⚠️ Формат: Гўшт 150000 ёки Алидан мош 10кг 150000"); 
     return; 
   }
-  const date = document.getElementById("debtDate").value  || today();
+  const rawDebtDate = document.getElementById("debtDate")?.value || "";
+  const date = isValidDateStr(rawDebtDate) ? rawDebtDate : today();
   const whoEl = document.getElementById("debtWho");
   const whoInput = whoEl ? whoEl.value.trim() : "";
   const market = getMarket();
@@ -1497,7 +1514,7 @@ function addDebt() {
     who, 
     market: market,
     savedAt: today(),
-    id: Date.now() + Math.random()
+    id: bzNextId()
   };
   
   loadAllDebts();
@@ -1586,6 +1603,7 @@ function deleteAllDebt(idx) {
   allDebtsArray.splice(idx, 1);
   saveAllDebtsToStorage();
   renderAllDebts();
+  renderSupplierQuickChips();
   updateStats();
   showToast("✅ Қарз ўчирилди");
   return debt || true;
@@ -1644,6 +1662,7 @@ function deleteSelectedAllDebts() {
   });
   saveAllDebtsToStorage();
   renderAllDebts();
+  renderSupplierQuickChips();
   updateStats();
   showToast(`✅ ${selected.length} та қарз ўчирилди`);
   return deletedDebts;
@@ -1717,7 +1736,7 @@ function buildDebtSummaryReport() {
   const debtToday = debts.filter(d => d.date === t).reduce((s,d) => s + (d.totalPrice||0), 0);
   const debtOld   = debts.filter(d => d.date !== t).reduce((s,d) => s + (d.totalPrice||0), 0);
 
-  const dateStr = new Date().toLocaleDateString("ru-RU", {day:"2-digit", month:"2-digit", year:"numeric"});
+  const dateStr = fmtD(t);
 
   let r = `${dateStr}.\n`;
   r += ` Расход - ${fmt(spendToday)}\n`;
@@ -1740,6 +1759,7 @@ function clearAllDebts() {
   allDebtsArray = [];
   saveAllDebtsToStorage();
   renderAllDebts();
+  renderSupplierQuickChips();
   updateStats();
   showToast("✅ Барча қарзлар тозаланди");
   return true;
@@ -2416,7 +2436,7 @@ function editHistMarketByIndex(realIdx) {
         <button onclick="confirmEditMarket(${realIdx},document.getElementById('editMarketInp').value,null)"
           style="padding:10px 16px;border-radius:12px;border:none;background:var(--orange);color:#fff;font-weight:700;cursor:pointer;font-family:inherit">✓</button>
       </div>
-      <button onclick="document.getElementById('editMarketModal').remove()"
+      <button onclick="document.getElementById('editMarketModal')?.remove()"
         style="width:100%;margin-top:10px;padding:12px;border-radius:12px;border:none;background:var(--bg);color:var(--text2);font-weight:600;cursor:pointer;font-family:inherit">Бекор қилиш</button>
     </div>`;
   document.body.appendChild(modal);
@@ -2500,9 +2520,14 @@ function editHistEntry(idx) {
 
       ${cashRows ? `<div style="font-weight:600;font-size:.8rem;margin-bottom:8px;color:var(--text)">💰 Нақд товарлар</div>${cashRows}` : ""}
       ${cardRows ? `<div style="font-weight:600;font-size:.8rem;margin-bottom:8px;color:var(--text)">💳 Карта товарлар</div>${cardRows}` : ""}
+      ${(e.extraExpenses || []).length ? `<div style="font-weight:600;font-size:.8rem;margin:8px 0;color:var(--orange)">🚚 Қўшимча харажатлар</div>${(e.extraExpenses || []).map((x, i) => `
+        <div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin-bottom:6px;display:flex;gap:6px">
+          <input class="field" style="flex:1.4;margin-bottom:0" placeholder="Номи" id="x-label-${i}" value="${esc(x.label||'')}"/>
+          <input class="field" style="flex:1;margin-bottom:0" type="number" placeholder="Сумма" id="x-amt-${i}" value="${x.amount||''}"/>
+        </div>`).join("")}` : ""}
 
       <div style="display:flex;gap:8px;margin-top:14px">
-        <button onclick="document.getElementById('editHistModal').remove()"
+        <button onclick="document.getElementById('editHistModal')?.remove()"
           style="flex:1;padding:12px;border-radius:12px;border:none;background:var(--bg);color:var(--text2);font-weight:600;cursor:pointer;font-family:inherit">Бекор</button>
         <button onclick="saveHistEntry(${idx})"
           style="flex:2;padding:12px;border-radius:12px;border:none;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;font-family:inherit">✅ Сақлаш</button>
@@ -2561,11 +2586,20 @@ function saveHistEntry(idx) {
     if (totalEl && +totalEl.value > 0) item.totalPrice = +totalEl.value;
   });
 
+  // Қўшимча харажатлар
+  (e.extraExpenses || []).forEach((x, i) => {
+    const lblEl = document.getElementById(`x-label-${i}`);
+    const amtEl = document.getElementById(`x-amt-${i}`);
+    if (lblEl && lblEl.value.trim()) x.label = lblEl.value.trim();
+    if (amtEl && +amtEl.value > 0) x.amount = Math.round(+amtEl.value);
+  });
+
   // Yangilangan jami
-  e.cashTotal = (e.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
-  e.cardTotal = (e.cardItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
-  e.spent     = e.cashTotal;
-  e.balance   = (e.cashBalance ?? e.kassa ?? 0) - e.cashTotal - (e.extraTotal || 0);
+  e.cashTotal  = (e.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
+  e.cardTotal  = (e.cardItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
+  e.extraTotal = (e.extraExpenses||[]).reduce((s,x)=>s+(+x.amount||0),0);
+  e.spent      = e.cashTotal;
+  e.balance    = (e.cashBalance ?? e.kassa ?? 0) - e.cashTotal - e.extraTotal;
 
   h[idx] = e;
   // Firebase ga yuborish (fbKey localStorage ga saqlanishi uchun oldin)
@@ -3241,7 +3275,8 @@ function importJSON() {
         // Тарихни бирлаштириш (дубликатсиз)
         const mergedHistory = [...existing.history];
         const addedHistory = [];
-        (data.history || []).forEach(newEntry => {
+        (Array.isArray(data.history) ? data.history : []).forEach(newEntry => {
+          if (!newEntry || typeof newEntry !== "object") return;
           const dup = mergedHistory.find(e => e.date === newEntry.date && e.time === newEntry.time && e.market === newEntry.market);
           if (!dup) {
             mergedHistory.push(newEntry);
@@ -3253,8 +3288,9 @@ function importJSON() {
         // Қарзларни бирлаштириш (id бўйича)
         const mergedDebts = [...existing.debts];
         const addedDebts = [];
-        (data.debts || []).forEach(newDebt => {
-          if (!mergedDebts.find(d => d.id === newDebt.id)) {
+        (Array.isArray(data.debts) ? data.debts : []).forEach(newDebt => {
+          if (!newDebt || typeof newDebt !== "object") return;
+          if (!mergedDebts.find(d => String(d.id) === String(newDebt.id))) {
             mergedDebts.push(newDebt);
             addedDebts.push(newDebt);
           }
@@ -3262,30 +3298,30 @@ function importJSON() {
 
         // Шаблонларни бирлаштириш
         const mergedTmpl = [...existing.templates];
-        (data.templates || []).forEach(t => {
-          if (!mergedTmpl.find(x => x.name === t.name)) mergedTmpl.push(t);
+        (Array.isArray(data.templates) ? data.templates : []).forEach(t => {
+          if (t && !mergedTmpl.find(x => x.name === t.name)) mergedTmpl.push(t);
         });
 
         // Заказлар, киримлар, сотувчилар, тўловларни бирлаштириш
         const mergedOrders = [...existing.orders];
-        (data.orders || []).forEach(o => {
-          if (o && !mergedOrders.find(x => x.id === o.id)) mergedOrders.push(o);
+        (Array.isArray(data.orders) ? data.orders : []).forEach(o => {
+          if (o && !mergedOrders.find(x => String(x.id) === String(o.id))) mergedOrders.push(o);
         });
         const mergedCashIn = [...existing.cashIn];
         const addedCashIn = [];
-        (data.cashIn || []).forEach(c => {
-          if (c && !mergedCashIn.find(x => x.id === c.id)) { mergedCashIn.push(c); addedCashIn.push(c); }
+        (Array.isArray(data.cashIn) ? data.cashIn : []).forEach(c => {
+          if (c && !mergedCashIn.find(x => String(x.id) === String(c.id))) { mergedCashIn.push(c); addedCashIn.push(c); }
         });
         sortHistoryDesc(mergedCashIn);
         const mergedSups = [...existing.suppliers];
         const addedSups = [];
-        (data.suppliers || []).forEach(s => {
-          if (s && !mergedSups.find(x => x.id === s.id)) { mergedSups.push(s); addedSups.push(s); }
+        (Array.isArray(data.suppliers) ? data.suppliers : []).forEach(s => {
+          if (s && !mergedSups.find(x => String(x.id) === String(s.id))) { mergedSups.push(s); addedSups.push(s); }
         });
         const mergedPays = [...existing.debtPayments];
         const addedPays = [];
-        (data.debtPayments || []).forEach(p => {
-          if (p && !mergedPays.find(x => x.id === p.id)) { mergedPays.push(p); addedPays.push(p); }
+        (Array.isArray(data.debtPayments) ? data.debtPayments : []).forEach(p => {
+          if (p && !mergedPays.find(x => String(x.id) === String(p.id))) { mergedPays.push(p); addedPays.push(p); }
         });
         sortHistoryDesc(mergedPays);
         const mergedWhoMap = { ...getDebtWhoMap() };
@@ -3580,13 +3616,18 @@ async function shareReceipt() {
   if (!tgToken || !tgChat) { showToast("⚠️ Телеграм улаш керак"); return; }
 
   try {
-    await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_id: tgChat, text })
     });
-    showToast("✈️ Чек Телеграмга юборилди!");
-    closeReceiptModal();
+    const data = await res.json();
+    if (data && data.ok) {
+      showToast("✈️ Чек Телеграмга юборилди!");
+      closeReceiptModal();
+    } else {
+      showToast("⚠️ TG: " + (data?.description || "Хатолик"));
+    }
   } catch(e) {
     showToast("❌ Хатолик: " + e.message);
   }
@@ -3931,6 +3972,7 @@ async function bzProcessAiAgent(query) {
     if (p) {
       p.seq = itemSeq++;
       p.market = getMarket();
+      p.date = getPurchaseDate();
       cashItems.push(p);
       renderCash();
       updateStats();
@@ -3959,7 +4001,7 @@ async function bzProcessAiAgent(query) {
         who,
         market: mkt,
         savedAt: today(),
-        id: Date.now() + Math.random()
+        id: bzNextId()
       };
       allDebtsArray.push(newDebt);
       saveAllDebtsToStorage();
@@ -3978,12 +4020,14 @@ async function bzProcessAiAgent(query) {
     const todayHist = hist.filter(e => e.date === t);
     const todaySpend = todayHist.reduce((s,e) => s + entryTotalSpent(e), 0);
     const cartCash = cashItems.reduce((s,i)=>s+i.totalPrice,0);
-    const totalRem = cashBal - cartCash;
+    const cartExtra = extraExpenses.reduce((s,x)=>s+(x.amount||0),0);
+    const totalRem = cashBal - cartCash - cartExtra;
 
     return `
       <b>📊 Bugungi umumiy moliyaviy holat:</b><br><br>
       • 💵 <b>Kassa balansi:</b> ${fmt(cashBal)} сўм<br>
       • 🛒 <b>Hozirgi savatchada:</b> ${cashItems.length} ta tovar (${fmt(cartCash)} сўм)<br>
+      ${cartExtra > 0 ? `• 🚚 <b>Qo'shimcha xarajat:</b> ${extraExpenses.length} ta (${fmt(cartExtra)} сўм)<br>` : ""}
       • 📅 <b>Bugun tugatilgan xarajat:</b> ${fmt(todaySpend)} сўм<br>
       • ✅ <b>Kassada sof qoldiq:</b> <b style="color:${totalRem < 0 ? 'var(--red)':'var(--green)'}">${fmt(totalRem)} сўм</b>
     `;
@@ -4026,7 +4070,7 @@ async function bzProcessAiAgent(query) {
     const totalAll = Object.values(mktMap).reduce((a,b)=>a+b,0);
     const pct = totalAll > 0 ? Math.round((top[1] / totalAll) * 100) : 0;
 
-    let list = sorted.map(([m, s]) => `• 📍 <b>${esc(m)}:</b> ${fmt(s)} сўм (${Math.round((s/totalAll)*100)}%)`).join("<br>");
+    let list = sorted.map(([m, s]) => `• 📍 <b>${esc(m)}:</b> ${fmt(s)} сўм (${totalAll > 0 ? Math.round((s/totalAll)*100) : 0}%)`).join("<br>");
 
     return `
       <b>📍 Savdo nuqtalari (Bozorlar) tahlili:</b><br><br>
@@ -4276,12 +4320,14 @@ async function sendTGText(text) {
   const cfg = getTG();
   if (!cfg.token || !cfg.chatId) { showToast("⚠️ Телеграм улаш керак"); return; }
   try {
-    await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_id: cfg.chatId, text })
     });
-    showToast("✈️ Ҳисобот Телеграмга юборилди!");
+    const data = await res.json();
+    if (data && data.ok) showToast("✈️ Ҳисобот Телеграмга юборилди!");
+    else showToast("⚠️ TG: " + (data?.description || "Хатолик"));
   } catch(e) {
     showToast("❌ Хатолик: " + e.message);
   }
@@ -4618,7 +4664,7 @@ function saveCashInLog(arr) {
 function addCashInRecord(amount, from = "", note = "", dateStr = "", balanceAfter = null) {
   const now = new Date();
   const rec = {
-    id: Date.now() + Math.random(),
+    id: bzNextId(),
     amount: +amount || 0,
     from: String(from || "").trim(),
     note: String(note || "").trim(),
@@ -4660,12 +4706,12 @@ function renderCashInModal() {
         <div class="item-name" style="color:var(--green)">+${fmt(r.amount)} сўм</div>
         <div class="item-sub">📅 ${fmtD(r.date)} ${esc(r.time || "")}${r.from ? " · 👤 " + esc(r.from) : ""}${r.note ? " · " + esc(r.note) : ""}</div>
       </div>
-      <button type="button" class="row-btn" onclick="deleteCashInEntry(${r.id})">✕</button>
+      <button type="button" class="row-btn" data-id="${esc(String(r.id)).replace(/"/g, "&quot;")}" onclick="deleteCashInEntry(this.dataset.id)">✕</button>
     </div>`).join("");
 }
 function deleteCashInEntry(id) {
   const log = getCashInLog();
-  const idx = log.findIndex(r => r.id === id);
+  const idx = log.findIndex(r => String(r.id) === String(id));
   if (idx < 0) return;
   const rec = log[idx];
   if (!confirm(`+${fmt(rec.amount)} сўм кирим ўчирилсинми?\nКасса балансидан ҳам айирилади.`)) return;
@@ -4705,9 +4751,9 @@ function addOrderItem() {
   const parts = raw.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
   if (!parts.length) return;
   const orders = getOrders();
-  parts.forEach((txt, idx) => {
+  parts.forEach((txt) => {
     orders.push({
-      id: Date.now() + Math.random() + idx * 0.001,
+      id: bzNextId(),
       text: txt,
       done: false,
       boughtPrice: null,
@@ -4721,16 +4767,16 @@ function addOrderItem() {
 }
 function toggleOrderDone(id) {
   const orders = getOrders();
-  const ord = orders.find(o => o.id === id);
+  const ord = orders.find(o => String(o.id) === String(id));
   if (!ord) return;
   ord.done = !ord.done;
   saveOrders(orders);
   renderOrders();
 }
 function deleteOrderItem(id) {
-  const orders = getOrders().filter(o => o.id !== id);
+  const orders = getOrders().filter(o => String(o.id) !== String(id));
   saveOrders(orders);
-  if (_activeOrderId === id) _activeOrderId = null;
+  if (String(_activeOrderId) === String(id)) _activeOrderId = null;
   renderOrders();
 }
 function clearDoneOrders() {
@@ -4748,9 +4794,9 @@ function clearAllOrders() {
   showToast("🗑️ Заказ рўйхати тозаланди");
 }
 function buyOrderItem(id) {
-  const ord = getOrders().find(o => o.id === id);
+  const ord = getOrders().find(o => String(o.id) === String(id));
   if (!ord) return;
-  _activeOrderId = id;
+  _activeOrderId = ord.id;
   const inp = document.getElementById("cashInp");
   if (inp) {
     inp.value = ord.text + " ";
@@ -4776,16 +4822,19 @@ function renderOrders() {
     return;
   }
   const sorted = [...orders.filter(o => !o.done), ...orders.filter(o => o.done)];
-  listEl.innerHTML = sorted.map(o => `
+  listEl.innerHTML = sorted.map(o => {
+    const safeId = esc(String(o.id)).replace(/"/g, "&quot;");
+    return `
     <div class="order-item ${o.done ? "done" : ""}">
-      <button type="button" class="order-check" onclick="toggleOrderDone(${o.id})" aria-label="Белгилаш">${o.done ? "✓" : ""}</button>
-      <div class="order-text-wrap" onclick="${o.done ? `toggleOrderDone(${o.id})` : `buyOrderItem(${o.id})`}">
+      <button type="button" class="order-check" data-id="${safeId}" onclick="toggleOrderDone(this.dataset.id)" aria-label="Белгилаш">${o.done ? "✓" : ""}</button>
+      <div class="order-text-wrap" data-id="${safeId}" onclick="${o.done ? "toggleOrderDone(this.dataset.id)" : "buyOrderItem(this.dataset.id)"}">
         <div class="order-text">${esc(o.text)}</div>
         ${o.done && o.boughtPrice ? `<div class="order-meta">Олинди: ${fmt(o.boughtPrice)} сўм</div>` : ""}
       </div>
-      ${!o.done ? `<button type="button" class="order-buy-btn" onclick="buyOrderItem(${o.id})">Олиш</button>` : ""}
-      <button type="button" class="row-btn" onclick="deleteOrderItem(${o.id})">✕</button>
-    </div>`).join("");
+      ${!o.done ? `<button type="button" class="order-buy-btn" data-id="${safeId}" onclick="buyOrderItem(this.dataset.id)">Олиш</button>` : ""}
+      <button type="button" class="row-btn" data-id="${safeId}" onclick="deleteOrderItem(this.dataset.id)">✕</button>
+    </div>`;
+  }).join("");
 }
 
 /* ══════════════════════════════════════════
@@ -4805,7 +4854,7 @@ function addExtraExpense() {
   if (!label) { showToast("⚠️ Харажат номини киритинг"); if (nEl) nEl.focus(); return; }
   if (!amount || amount <= 0) { showToast("⚠️ Суммани киритинг"); if (aEl) aEl.focus(); return; }
   extraExpenses.push({
-    id: Date.now() + Math.random(),
+    id: bzNextId(),
     label,
     amount,
     date: getPurchaseDate()
@@ -4874,7 +4923,7 @@ function addSupplier() {
   const name = nameEl ? nameEl.value.trim() : "";
   if (!name) { showToast("⚠️ Сотувчи исмини киритинг"); if (nameEl) nameEl.focus(); return; }
   const sup = {
-    id: Date.now() + Math.random(),
+    id: bzNextId(),
     name,
     market: mktEl ? mktEl.value.trim() : "",
     phone: phoneEl ? phoneEl.value.trim() : "",
@@ -4894,7 +4943,7 @@ function addSupplier() {
 }
 function deleteSupplier(id) {
   const sups = getSuppliers();
-  const idx = sups.findIndex(s => s.id === id);
+  const idx = sups.findIndex(s => String(s.id) === String(id));
   if (idx < 0) return;
   const sup = sups[idx];
   if (!confirm(`"${sup.name}" сотувчи ўчирилсинми?`)) return;
@@ -4976,13 +5025,29 @@ function saveDebtWhoMap(map) {
     bzSaveDebtWhoMap(map);
   }
 }
+function bzNormalizeAlts(rawAlts) {
+  const out = {};
+  if (!rawAlts || typeof rawAlts !== "object") return out;
+  Object.entries(rawAlts).forEach(([k, v]) => {
+    if (v && typeof v === "object" && v.name) {
+      const name = String(v.name).trim();
+      const cnt = +v.count || 0;
+      if (name && cnt > 0) out[name] = (out[name] || 0) + cnt;
+    } else {
+      const name = String(k).trim();
+      const cnt = +v || 0;
+      if (name && cnt > 0) out[name] = (out[name] || 0) + cnt;
+    }
+  });
+  return out;
+}
 function bzLearnDebtWho(itemName, who, market = "") {
   const cleanWho = String(who || "").trim();
   const key = bzCanonicalName(itemName);
   if (!cleanWho || !key || key.length < 2) return;
   const map = getDebtWhoMap();
   const prev = map[key] || { who: cleanWho, market: market || "", count: 0, lastDate: today(), alts: {} };
-  const alts = (prev.alts && typeof prev.alts === "object") ? { ...prev.alts } : {};
+  const alts = bzNormalizeAlts(prev.alts);
   if (!Object.keys(alts).length && prev.who && prev.count > 0) {
     alts[prev.who] = prev.count;
   }
@@ -5011,7 +5076,7 @@ function bzCollectKnownDebtPeople() {
   getDebtPayments().forEach(p => add(p.who, p.market));
   Object.values(getDebtWhoMap()).forEach(v => {
     if (v && v.who) add(v.who, v.market);
-    if (v && v.alts) Object.keys(v.alts).forEach(n => add(n, v.market));
+    if (v && v.alts) Object.keys(bzNormalizeAlts(v.alts)).forEach(n => add(n, v.market));
   });
   return Array.from(seen.values());
 }
@@ -5102,8 +5167,9 @@ function bzPredictDebtWhoByItem(itemName, market = "") {
     const mktBonus = (market && v.market && v.market === market) ? 15 : 0;
     if (k === cItem) {
       const basePts = 100 + (v.count || 1) * 10 + mktBonus;
-      if (v.alts && typeof v.alts === "object") {
-        Object.entries(v.alts).forEach(([altName, altCnt]) => {
+      const normAlts = bzNormalizeAlts(v.alts);
+      if (Object.keys(normAlts).length) {
+        Object.entries(normAlts).forEach(([altName, altCnt]) => {
           bump(altName, 100 + (altCnt || 1) * 10 + mktBonus, "олдинги қарздан");
         });
       } else {
@@ -5242,11 +5308,13 @@ function renderSuppliersModal() {
     return;
   }
   listEl.innerHTML = sups.map(s => {
+    const cSup = bzCanonicalName(s.name);
     const debtSum = debts
-      .filter(d => (d.who || "").trim().toLowerCase() === (s.name || "").trim().toLowerCase())
+      .filter(d => cSup && bzCanonicalName(d.who) === cSup)
       .reduce((acc, d) => acc + (d.totalPrice || 0), 0);
     const safeName = esc(s.name).replace(/"/g, "&quot;");
     const safeMkt = esc(s.market || "").replace(/"/g, "&quot;");
+    const safeId = esc(String(s.id)).replace(/"/g, "&quot;");
     const safeTel = s.phone ? s.phone.replace(/[^\d+]/g, "") : "";
     return `
       <div class="supplier-card">
@@ -5259,7 +5327,7 @@ function renderSuppliersModal() {
           ${debtSum > 0 ? `<div class="debt-progress" style="color:var(--red);background:var(--red-bg)">Қарз: ${fmt(debtSum)} сўм</div>` : ""}
         </div>
         <button type="button" class="order-buy-btn" data-name="${safeName}" data-market="${safeMkt}" onclick="pickSupplierForDebt(this.dataset.name, this.dataset.market)">📋 Қарз</button>
-        <button type="button" class="row-btn" onclick="deleteSupplier(${s.id})">✕</button>
+        <button type="button" class="row-btn" data-id="${safeId}" onclick="deleteSupplier(this.dataset.id)">✕</button>
       </div>`;
   }).join("");
 }
@@ -5318,7 +5386,7 @@ function confirmDebtPayment() {
   const now = new Date();
   const isFull = payAmt === d.totalPrice;
   const rec = {
-    id: Date.now() + Math.random(),
+    id: bzNextId(),
     debtId: d.id,
     debtName: d.name,
     who: d.who || "",
@@ -5349,9 +5417,10 @@ function confirmDebtPayment() {
     d.originalAmount = d.originalAmount || d.totalPrice;
     d.paidAmount = (d.paidAmount || 0) + payAmt;
     d.totalPrice = d.totalPrice - payAmt;
-    d.payments = [...(d.payments || []), rec];
-    saveAllDebtsToStorage();
+    const prevPays = Array.isArray(d.payments) ? d.payments : Object.values(d.payments || {});
+    d.payments = [...prevPays, rec];
     if (typeof bzSaveDebt === "function") bzSaveDebt(d);
+    saveAllDebtsToStorage();
     showToast(`✅ Тўланди: ${fmt(payAmt)} сўм. Қолди: ${fmt(d.totalPrice)} сўм`);
   }
 
@@ -5513,7 +5582,7 @@ function repeatPurchaseItems(entry) {
   });
   extras.forEach(x => {
     extraExpenses.push({
-      id: Date.now() + Math.random(),
+      id: bzNextId(),
       label: x.label,
       amount: x.amount,
       date: d

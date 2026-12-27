@@ -848,7 +848,7 @@ body.dark .modal-cancel { background: #2c2c2e; }
   padding: 9px 18px; border-radius: 99px;
   font-size: .82rem; font-weight: 600;
   opacity: 0; pointer-events: none;
-  transition: all .22s; z-index: 300;
+  transition: all .22s; z-index: 10050;
   white-space: nowrap;
   font-family: inherit;
 }

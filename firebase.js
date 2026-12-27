@@ -192,14 +192,26 @@ function bzStartListeners() {
   // 6.2 Tarix
   const histRef = bzRef("history");
   if (histRef) {
+    let firstSnap = true;
     // Avval oxirgi 500 tasini yuklaymiz — tezroq ishlaydi
     histRef.limitToLast(500).on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localHist = bzSafeJSON("bz_history", []);
       if (!d) {
-        if (localHist.length > 0) {
-          localHist.forEach(entry => bzSaveHistoryEntry(entry));
+        const unsynced = localHist.filter(x => x && !x.fbKey);
+        if (wasFirst && unsynced.length > 0) {
+          unsynced.forEach(entry => bzSaveHistoryEntry(entry));
+          return;
         }
+        window._bzSyncingHistory = true;
+        localStorage.setItem("bz_history", "[]");
+        window._bzSyncingHistory = false;
+        const histTab = document.getElementById("tab-history");
+        if (histTab && histTab.classList.contains("active") && typeof renderHistory === "function") renderHistory();
+        if (typeof updateDashboard === "function") updateDashboard();
+        if (typeof updateStats === "function") updateStats();
         return;
       }
       const cloudEntries = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
@@ -239,16 +251,41 @@ function bzStartListeners() {
   // 6.3 Qarzlar
   const debtRef = bzRef("debts");
   if (debtRef) {
+    let firstSnap = true;
     debtRef.on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localDebts = bzSafeJSON("bz_debts", []);
       if (!d) {
-        if (localDebts.length > 0) {
-          localDebts.forEach(debt => bzSaveDebt(debt));
+        const unsynced = localDebts.filter(x => x && !x.fbKey);
+        if (wasFirst && unsynced.length > 0) {
+          unsynced.forEach(debt => bzSaveDebt(debt));
+          return;
         }
+        window._bzSyncingDebts = true;
+        localStorage.setItem("bz_debts", "[]");
+        window.allDebtsArray = [];
+        window._bzSyncingDebts = false;
+        const debtTab = document.getElementById("tab-debt");
+        if (debtTab && debtTab.classList.contains("active") && typeof renderAllDebts === "function") renderAllDebts();
+        if (typeof updateStats === "function") updateStats();
         return;
       }
-      const arr = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
+      const cloudDebts = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
+      const merged = [...cloudDebts];
+      localDebts.forEach(loc => {
+        if (!loc) return;
+        const exists = merged.some(m =>
+          (loc.fbKey && m.fbKey === loc.fbKey) ||
+          (loc.id != null && m.id != null && String(loc.id) === String(m.id))
+        );
+        if (!exists && !loc.fbKey) {
+          merged.push(loc);
+          bzSaveDebt(loc);
+        }
+      });
+      const arr = merged;
 
       window._bzSyncingDebts = true;
       localStorage.setItem("bz_debts", JSON.stringify(arr));
@@ -266,13 +303,21 @@ function bzStartListeners() {
   // 6.4 Shablonlar
   const tmplRef = bzRef("templates");
   if (tmplRef) {
+    let firstSnap = true;
     tmplRef.on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localTmpl = bzSafeJSON("bz_templates", []);
       if (!d) {
-        if (localTmpl.length > 0) {
+        if (wasFirst && localTmpl.length > 0) {
           bzSaveTemplates(localTmpl);
+          return;
         }
+        window._bzSyncingTemplates = true;
+        localStorage.setItem("bz_templates", "[]");
+        window._bzSyncingTemplates = false;
+        if (typeof renderTemplates === "function") renderTemplates();
         return;
       }
       const arr = Object.values(d);
@@ -314,11 +359,21 @@ function bzStartListeners() {
   // 6.6 Zakaz ro'yxati (orders)
   const ordRef = bzRef("orders");
   if (ordRef) {
+    let firstSnap = true;
     ordRef.on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localOrders = bzSafeJSON("bz_orders", []);
       if (!d) {
-        if (localOrders.length > 0) bzSaveOrders(localOrders);
+        if (wasFirst && localOrders.length > 0) {
+          bzSaveOrders(localOrders);
+          return;
+        }
+        window._bzSyncingOrders = true;
+        localStorage.setItem("bz_orders", "[]");
+        window._bzSyncingOrders = false;
+        if (typeof renderOrders === "function") renderOrders();
         return;
       }
       const arr = Array.isArray(d) ? d.filter(Boolean) : Object.values(d).filter(Boolean);
@@ -332,17 +387,30 @@ function bzStartListeners() {
   // 6.7 Kassa kirim tarixi (cash_in)
   const ciRef = bzRef("cash_in");
   if (ciRef) {
+    let firstSnap = true;
     ciRef.limitToLast(500).on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localLog = bzSafeJSON("bz_cash_in", []);
       if (!d) {
-        if (localLog.length > 0) localLog.forEach(item => bzSaveCashInEntry(item));
+        const unsynced = localLog.filter(x => x && !x.fbKey);
+        if (wasFirst && unsynced.length > 0) {
+          unsynced.forEach(item => bzSaveCashInEntry(item));
+          return;
+        }
+        window._bzSyncingCashIn = true;
+        localStorage.setItem("bz_cash_in", "[]");
+        window._bzSyncingCashIn = false;
+        const m = document.getElementById("cashInModal");
+        if (m && m.classList.contains("open") && typeof renderCashInModal === "function") renderCashInModal();
         return;
       }
       const cloudItems = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
       const merged = [...cloudItems];
       localLog.forEach(loc => {
-        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!loc) return;
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id != null && m.id != null && String(loc.id) === String(m.id)));
         if (!exists && !loc.fbKey) {
           merged.push(loc);
           bzSaveCashInEntry(loc);
@@ -360,17 +428,31 @@ function bzStartListeners() {
   // 6.8 Sotuvchilar (suppliers)
   const supRef = bzRef("suppliers");
   if (supRef) {
+    let firstSnap = true;
     supRef.on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localSups = bzSafeJSON("bz_suppliers", []);
       if (!d) {
-        if (localSups.length > 0) localSups.forEach(s => bzSaveSupplier(s));
+        const unsynced = localSups.filter(x => x && !x.fbKey);
+        if (wasFirst && unsynced.length > 0) {
+          unsynced.forEach(s => bzSaveSupplier(s));
+          return;
+        }
+        window._bzSyncingSuppliers = true;
+        localStorage.setItem("bz_suppliers", "[]");
+        window._bzSyncingSuppliers = false;
+        if (typeof renderSupplierQuickChips === "function") renderSupplierQuickChips();
+        const m = document.getElementById("suppliersModal");
+        if (m && m.classList.contains("open") && typeof renderSuppliersModal === "function") renderSuppliersModal();
         return;
       }
       const cloudSups = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
       const merged = [...cloudSups];
       localSups.forEach(loc => {
-        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!loc) return;
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id != null && m.id != null && String(loc.id) === String(m.id)));
         if (!exists && !loc.fbKey) {
           merged.push(loc);
           bzSaveSupplier(loc);
@@ -388,17 +470,30 @@ function bzStartListeners() {
   // 6.9 Qarz to'lovlari tarixi (debt_payments)
   const dpRef = bzRef("debt_payments");
   if (dpRef) {
+    let firstSnap = true;
     dpRef.limitToLast(500).on("value", snap => {
+      const wasFirst = firstSnap;
+      firstSnap = false;
       const d = snap.val();
       const localPays = bzSafeJSON("bz_debt_payments", []);
       if (!d) {
-        if (localPays.length > 0) localPays.forEach(p => bzSaveDebtPayment(p));
+        const unsynced = localPays.filter(x => x && !x.fbKey);
+        if (wasFirst && unsynced.length > 0) {
+          unsynced.forEach(p => bzSaveDebtPayment(p));
+          return;
+        }
+        window._bzSyncingDebtPays = true;
+        localStorage.setItem("bz_debt_payments", "[]");
+        window._bzSyncingDebtPays = false;
+        const m = document.getElementById("debtPaymentsModal");
+        if (m && m.classList.contains("open") && typeof renderDebtPaymentsModal === "function") renderDebtPaymentsModal();
         return;
       }
       const cloudPays = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
       const merged = [...cloudPays];
       localPays.forEach(loc => {
-        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!loc) return;
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id != null && m.id != null && String(loc.id) === String(m.id)));
         if (!exists && !loc.fbKey) {
           merged.push(loc);
           bzSaveDebtPayment(loc);
@@ -575,7 +670,21 @@ function bzSaveDebtWhoMap(map) {
   const clean = {};
   Object.entries(map).forEach(([k, v]) => {
     const safeK = bzSafeKey(k);
-    if (safeK && v) clean[safeK] = v;
+    if (!safeK || !v || typeof v !== "object") return;
+    const entry = { ...v };
+    if (v.alts && typeof v.alts === "object") {
+      const safeAlts = {};
+      Object.entries(v.alts).forEach(([ak, av]) => {
+        const name = (av && typeof av === "object" && av.name) ? String(av.name).trim() : String(ak).trim();
+        const count = (av && typeof av === "object") ? (+av.count || 0) : (+av || 0);
+        const sAk = bzSafeKey(name);
+        if (sAk && name && count > 0) {
+          safeAlts[sAk] = { name, count };
+        }
+      });
+      entry.alts = safeAlts;
+    }
+    clean[safeK] = entry;
   });
   ref.set(clean).catch(e => console.warn("bzSaveDebtWhoMap:", e));
 }
