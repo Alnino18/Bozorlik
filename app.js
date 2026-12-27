@@ -1545,7 +1545,7 @@ function addDebt() {
 /* ── ALL DEBTS (БАРЧА ҚАРЗЛАР) ── */
 var allDebtsArray = [];
 window.allDebtsArray = allDebtsArray;
-let _debtReportMode = "date";
+let _debtReportMode = "summary";
 
 function getDebtFilterDate() {
   const el = document.getElementById("debtFilterDate");
@@ -1925,21 +1925,22 @@ async function sendDateDebtsToTG(targetDate) {
 }
 
 async function sendDebtSummary() {
-  const selectedDate = getDebtFilterDate();
-  if (selectedDate) {
-    return await sendDateDebtsToTG(selectedDate);
-  }
   const cfg = getTG();
   if (!cfg.token || !cfg.chatId) { showToast("⚠️ TG уланмаган"); return false; }
-  const r = buildDebtSummaryReport(today());
-  return await sendTGText(r, "✈️ Қарзлар ҳисоботи Телеграмга юборилди!");
+  const selectedDate = getDebtFilterDate();
+  const targetDate = selectedDate || today();
+  const r = buildDebtSummaryReport(targetDate);
+  const toastMsg = selectedDate
+    ? "✈️ " + fmtD(selectedDate) + " қарз ҳисоботи Телеграмга юборилди!"
+    : "✈️ Қарзлар ҳисоботи Телеграмга юборилди!";
+  return await sendTGText(r, toastMsg);
 }
 
 function openDebtReportModal(dateStr) {
   const dateEl = document.getElementById("debtReportDate");
   if (dateEl) dateEl.value = isValidDateStr(dateStr) ? dateStr : (getDebtFilterDate() || today());
-  _debtReportMode = "date";
-  setDebtReportMode("date");
+  _debtReportMode = "summary";
+  setDebtReportMode("summary");
   const m = document.getElementById("debtReportModal");
   if (m) m.classList.add("open");
 }
@@ -4582,11 +4583,12 @@ async function bzProcessAiAgent(query) {
       const hint = bzAiParseDateHint(q);
       const activeFilter = getDebtFilterDate();
       const targetDate = hint ? hint.date : activeFilter;
+      const isDetailed = /batafsil|батафсил|tovarlar|товарлар/i.test(q);
       const cfg = getTG();
       if (!cfg.token || !cfg.chatId) {
         return "⚠️ Telegram ulanmagan. Yuqoridagi <b>TG</b> tugmasi orqali token va Chat ID kiriting.";
       }
-      if (targetDate) {
+      if (isDetailed && targetDate) {
         const rep = buildDateDebtsReport(targetDate, false);
         if (!rep) {
           return `📅 <b>${fmtD(targetDate)}</b> sanasida faol qarz topilmadi, shuning uchun Telegramga yuborilmadi.`;
@@ -4595,14 +4597,18 @@ async function bzProcessAiAgent(query) {
         if (!ok) {
           return `⚠️ <b>${fmtD(targetDate)}</b> qarzlarini Telegramga yuborib bo'lmadi.`;
         }
-        return `✈️ <b>${fmtD(targetDate)}</b> qarzlari Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
+        return `✈️ <b>${fmtD(targetDate)}</b> qarzlari (batafsil) Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
       }
-      const rep = buildDebtSummaryReport(today());
-      const ok = await sendTGText(rep, "✈️ Қарзлар ҳисоботи Телеграмга юборилди!");
+      const d = targetDate || today();
+      const rep = buildDebtSummaryReport(d);
+      const toastMsg = targetDate
+        ? "✈️ " + fmtD(targetDate) + " қарз ҳисоботи Телеграмга юборилди!"
+        : "✈️ Қарзлар ҳисоботи Телеграмга юборилди!";
+      const ok = await sendTGText(rep, toastMsg);
       if (!ok) {
         return "⚠️ Qarzlar hisobotini Telegramga yuborib bo'lmadi.";
       }
-      return `✈️ Qarzlar hisoboti Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
+      return `✈️ <b>${fmtD(d)}</b> qarz hisoboti Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
     }
     if (!debts.length) return "🎉 Ajoyib! Hozirda hech qanday qarzdorlik mavjud emas.";
     const cQ = bzCanonicalName(q);
