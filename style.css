@@ -225,6 +225,230 @@ body.dark .field { background: #2c2c2e; }
   font-weight: 600;
 }
 
+/* ── CASH-IN META ROW ── */
+.cash-meta-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.cash-meta-row .field { margin-bottom: 0; flex: 1; font-size: .85rem; }
+.cash-log-btn {
+  height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: var(--blue-bg);
+  color: var(--blue);
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-family: inherit;
+}
+.cash-log-btn:active { opacity: .7; }
+
+/* ── ORDER CHECKLIST ── */
+.order-head { cursor: pointer; margin-bottom: 8px; user-select: none; }
+.order-badge { background: var(--blue-bg); color: var(--blue); }
+.order-chevron { font-size: .9rem; color: var(--text2); transition: transform .2s; }
+.order-chevron.collapsed { transform: rotate(-90deg); }
+.order-add-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.order-add-row .field { margin-bottom: 0; flex: 1; font-size: .88rem; }
+.order-list { display: flex; flex-direction: column; max-height: 210px; overflow-y: auto; }
+.order-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 0.5px solid var(--border);
+}
+.order-item:last-child { border-bottom: none; }
+.order-item.done .order-text { text-decoration: line-through; color: var(--text2); }
+.order-check {
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--blue);
+  background: transparent;
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; flex-shrink: 0;
+}
+.order-item.done .order-check { background: var(--green); border-color: var(--green); }
+.order-text-wrap { flex: 1; min-width: 0; }
+.order-text { font-size: .86rem; font-weight: 600; color: var(--text); word-break: break-word; }
+.order-meta { font-size: .7rem; color: var(--green); font-weight: 600; }
+.order-buy-btn {
+  padding: 5px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--green-bg);
+  color: var(--green);
+  font-size: .74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.order-buy-btn:active { opacity: .7; }
+.order-footer { display: flex; gap: 8px; margin-top: 8px; }
+.order-clear-btn {
+  flex: 1;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text2);
+  font-size: .74rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+body.dark .order-clear-btn { background: #2c2c2e; }
+.order-clear-btn.danger { background: var(--red-bg); color: var(--red); }
+
+/* ── PRICE COMPARE BAR ── */
+.price-compare-bar {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-xs);
+  font-size: .78rem;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.price-compare-bar.up { background: var(--red-bg); border-color: rgba(255,59,48,0.25); color: var(--red); }
+.price-compare-bar.down { background: var(--green-bg); border-color: rgba(52,199,89,0.25); color: var(--green); }
+.price-compare-bar.same { background: var(--blue-bg); border-color: rgba(0,122,255,0.25); color: var(--blue); }
+.price-compare-bar.neutral { background: var(--surface); color: var(--text2); }
+
+/* ── REPEAT PURCHASE ── */
+.repeat-row { margin: 0 0 8px; }
+.repeat-last-btn {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--blue);
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+body.dark .repeat-last-btn { background: #2c2c2e; }
+.repeat-last-btn:active { opacity: .7; }
+
+/* ── EXTRA EXPENSES ── */
+.extra-badge { background: var(--orange-bg); color: var(--orange); }
+.extra-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.extra-chip {
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: .74rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+body.dark .extra-chip { background: #2c2c2e; }
+.extra-chip:active { background: var(--orange-bg); color: var(--orange); border-color: var(--orange); }
+.extra-add-row { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.extra-add-row .field { margin-bottom: 0; font-size: .86rem; }
+.extra-subtotal { background: var(--orange-bg); color: var(--orange); }
+
+/* ── SVERKA BUTTON ── */
+.sverka-btn {
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid rgba(255,149,0,0.3);
+  border-radius: var(--radius-sm);
+  background: var(--orange-bg);
+  color: var(--orange);
+  font-size: .86rem;
+  font-weight: 700;
+  cursor: pointer;
+  margin-bottom: 10px;
+  font-family: inherit;
+}
+.sverka-btn:active { opacity: .75; }
+
+/* ── SUPPLIERS & DEBT PAYMENTS ── */
+.debt-tools-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.debt-tool-btn {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+body.dark .debt-tool-btn { background: #2c2c2e; }
+.debt-tool-btn:active { background: var(--blue-bg); color: var(--blue); }
+.supplier-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.supplier-chip {
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--blue-bg);
+  color: var(--blue);
+  font-size: .74rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.debt-pay-btn {
+  width: auto !important;
+  padding: 0 9px !important;
+  border-radius: 99px !important;
+  background: var(--green-bg) !important;
+  color: var(--green) !important;
+  font-size: .72rem !important;
+  font-weight: 700 !important;
+  font-family: inherit;
+}
+.debt-progress {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: .68rem;
+  font-weight: 700;
+  color: var(--green);
+  background: var(--green-bg);
+  padding: 1px 7px;
+  border-radius: 99px;
+}
+.supplier-form {
+  background: var(--bg);
+  padding: 10px;
+  border-radius: var(--radius-xs);
+}
+body.dark .supplier-form { background: #2c2c2e; }
+.supplier-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--border);
+}
+.supplier-card:last-child { border-bottom: none; }
+.cashin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--border);
+}
+.cashin-row:last-child { border-bottom: none; }
+
 /* ── MARKET GRID ── */
 .market-grid {
   display: grid; grid-template-columns: repeat(2, 1fr);
@@ -1154,7 +1378,7 @@ body.dark .calc-act-btn.copy-btn {
     margin: 0 !important;
     padding: 0 !important;
   }
-  header, .bottom-nav, #splash, .h-actions, .filter-row, .modal-btns, .ai-pill, #toast, #aiAgentModal, #tgModal, #quickModal, #editModal, #receiptModal, #cameraAiModal, #calcModal, main, .quick-chips-wrapper, .dashboard-widget {
+  header, .bottom-nav, #splash, .h-actions, .filter-row, .modal-btns, .ai-pill, #toast, #aiAgentModal, #tgModal, #quickModal, #editModal, #receiptModal, #cameraAiModal, #calcModal, #cashInModal, #debtPayModal, #debtPaymentsModal, #suppliersModal, #sverkaModal, main, .quick-chips-wrapper, .dashboard-widget {
     display: none !important;
   }
   .modal-bg#reportModal {

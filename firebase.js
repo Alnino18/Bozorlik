@@ -310,6 +310,108 @@ function bzStartListeners() {
       if (typeof updateTgPill === "function") updateTgPill();
     });
   }
+
+  // 6.6 Zakaz ro'yxati (orders)
+  const ordRef = bzRef("orders");
+  if (ordRef) {
+    ordRef.on("value", snap => {
+      const d = snap.val();
+      const localOrders = bzSafeJSON("bz_orders", []);
+      if (!d) {
+        if (localOrders.length > 0) bzSaveOrders(localOrders);
+        return;
+      }
+      const arr = Array.isArray(d) ? d.filter(Boolean) : Object.values(d).filter(Boolean);
+      window._bzSyncingOrders = true;
+      localStorage.setItem("bz_orders", JSON.stringify(arr));
+      window._bzSyncingOrders = false;
+      if (typeof renderOrders === "function") renderOrders();
+    });
+  }
+
+  // 6.7 Kassa kirim tarixi (cash_in)
+  const ciRef = bzRef("cash_in");
+  if (ciRef) {
+    ciRef.limitToLast(500).on("value", snap => {
+      const d = snap.val();
+      const localLog = bzSafeJSON("bz_cash_in", []);
+      if (!d) {
+        if (localLog.length > 0) localLog.forEach(item => bzSaveCashInEntry(item));
+        return;
+      }
+      const cloudItems = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
+      const merged = [...cloudItems];
+      localLog.forEach(loc => {
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!exists && !loc.fbKey) {
+          merged.push(loc);
+          bzSaveCashInEntry(loc);
+        }
+      });
+      merged.sort((a, b) => ((b.date || "") + (b.time || "")).localeCompare((a.date || "") + (a.time || "")));
+      window._bzSyncingCashIn = true;
+      localStorage.setItem("bz_cash_in", JSON.stringify(merged));
+      window._bzSyncingCashIn = false;
+      const m = document.getElementById("cashInModal");
+      if (m && m.classList.contains("open") && typeof renderCashInModal === "function") renderCashInModal();
+    });
+  }
+
+  // 6.8 Sotuvchilar (suppliers)
+  const supRef = bzRef("suppliers");
+  if (supRef) {
+    supRef.on("value", snap => {
+      const d = snap.val();
+      const localSups = bzSafeJSON("bz_suppliers", []);
+      if (!d) {
+        if (localSups.length > 0) localSups.forEach(s => bzSaveSupplier(s));
+        return;
+      }
+      const cloudSups = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
+      const merged = [...cloudSups];
+      localSups.forEach(loc => {
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!exists && !loc.fbKey) {
+          merged.push(loc);
+          bzSaveSupplier(loc);
+        }
+      });
+      window._bzSyncingSuppliers = true;
+      localStorage.setItem("bz_suppliers", JSON.stringify(merged));
+      window._bzSyncingSuppliers = false;
+      if (typeof renderSupplierQuickChips === "function") renderSupplierQuickChips();
+      const m = document.getElementById("suppliersModal");
+      if (m && m.classList.contains("open") && typeof renderSuppliersModal === "function") renderSuppliersModal();
+    });
+  }
+
+  // 6.9 Qarz to'lovlari tarixi (debt_payments)
+  const dpRef = bzRef("debt_payments");
+  if (dpRef) {
+    dpRef.limitToLast(500).on("value", snap => {
+      const d = snap.val();
+      const localPays = bzSafeJSON("bz_debt_payments", []);
+      if (!d) {
+        if (localPays.length > 0) localPays.forEach(p => bzSaveDebtPayment(p));
+        return;
+      }
+      const cloudPays = Object.entries(d).map(([k, v]) => ({ ...v, fbKey: v.fbKey || k }));
+      const merged = [...cloudPays];
+      localPays.forEach(loc => {
+        const exists = merged.some(m => (loc.fbKey && m.fbKey === loc.fbKey) || (loc.id && m.id === loc.id));
+        if (!exists && !loc.fbKey) {
+          merged.push(loc);
+          bzSaveDebtPayment(loc);
+        }
+      });
+      merged.sort((a, b) => ((b.date || "") + (b.time || "")).localeCompare((a.date || "") + (a.time || "")));
+      window._bzSyncingDebtPays = true;
+      localStorage.setItem("bz_debt_payments", JSON.stringify(merged));
+      window._bzSyncingDebtPays = false;
+      const m = document.getElementById("debtPaymentsModal");
+      if (m && m.classList.contains("open") && typeof renderDebtPaymentsModal === "function") renderDebtPaymentsModal();
+    });
+  }
 }
 
 // ─── 7. YOZISH FUNKSIYALARI ──────────────────────────────────────────────────
@@ -390,6 +492,56 @@ function bzSaveTemplates(arr) {
   const obj = {};
   arr.forEach((t, i) => { obj[String(i)] = t; });
   ref.set(obj).catch(e => console.warn("bzSaveTemplates:", e));
+}
+
+function bzSaveOrders(arr) {
+  const ref = bzRef("orders");
+  if (!ref) return;
+  const obj = {};
+  arr.forEach((o, i) => { obj[String(i)] = o; });
+  ref.set(obj).catch(e => console.warn("bzSaveOrders:", e));
+}
+
+function bzSaveCashInEntry(entry) {
+  const ref = bzRef("cash_in");
+  if (!ref || !entry) return;
+  const key = entry.fbKey || (entry.id ? bzSafeKey(entry.id) : ref.push().key);
+  entry.fbKey = key;
+  ref.child(key).set(entry).catch(e => console.warn("bzSaveCashInEntry:", e));
+}
+
+function bzDeleteCashInEntry(entry) {
+  if (!entry) return;
+  const key = entry.fbKey || (entry.id ? bzSafeKey(entry.id) : null);
+  if (!key) return;
+  const ref = bzRef("cash_in/" + key);
+  if (!ref) return;
+  ref.remove().catch(e => console.warn("bzDeleteCashInEntry:", e));
+}
+
+function bzSaveSupplier(sup) {
+  const ref = bzRef("suppliers");
+  if (!ref || !sup) return;
+  const key = sup.fbKey || (sup.id ? bzSafeKey(sup.id) : ref.push().key);
+  sup.fbKey = key;
+  ref.child(key).set(sup).catch(e => console.warn("bzSaveSupplier:", e));
+}
+
+function bzDeleteSupplier(sup) {
+  if (!sup) return;
+  const key = sup.fbKey || (sup.id ? bzSafeKey(sup.id) : null);
+  if (!key) return;
+  const ref = bzRef("suppliers/" + key);
+  if (!ref) return;
+  ref.remove().catch(e => console.warn("bzDeleteSupplier:", e));
+}
+
+function bzSaveDebtPayment(pay) {
+  const ref = bzRef("debt_payments");
+  if (!ref || !pay) return;
+  const key = pay.fbKey || (pay.id ? bzSafeKey(pay.id) : ref.push().key);
+  pay.fbKey = key;
+  ref.child(key).set(pay).catch(e => console.warn("bzSaveDebtPayment:", e));
 }
 
 // ─── 8. APP.JS FUNKSIYALARINI PATCH QILISH ─────────────────────────────────
@@ -579,12 +731,16 @@ window.bzExportFromFirebase = async function() {
     const uid = window.BZ_FB.uid;
     const db  = window.BZ_FB.db;
 
-    const [balSnap, histSnap, debtSnap, tmplSnap, settSnap] = await Promise.all([
+    const [balSnap, histSnap, debtSnap, tmplSnap, settSnap, ordSnap, ciSnap, supSnap, dpSnap] = await Promise.all([
       db.ref("users/" + uid + "/balances").once("value"),
       db.ref("users/" + uid + "/history").once("value"),
       db.ref("users/" + uid + "/debts").once("value"),
       db.ref("users/" + uid + "/templates").once("value"),
       db.ref("users/" + uid + "/settings").once("value"),
+      db.ref("users/" + uid + "/orders").once("value"),
+      db.ref("users/" + uid + "/cash_in").once("value"),
+      db.ref("users/" + uid + "/suppliers").once("value"),
+      db.ref("users/" + uid + "/debt_payments").once("value"),
     ]);
 
     const bal      = balSnap.val()  || {};
@@ -592,22 +748,34 @@ window.bzExportFromFirebase = async function() {
     const debtObj  = debtSnap.val() || {};
     const tmplObj  = tmplSnap.val() || {};
     const sett     = settSnap.val() || {};
+    const ordObj   = ordSnap.val()  || {};
+    const ciObj    = ciSnap.val()   || {};
+    const supObj   = supSnap.val()  || {};
+    const dpObj    = dpSnap.val()   || {};
 
     const history   = Object.values(histObj).sort((a, b) => {
       const ka = (a.date || "") + (a.time || "");
       const kb = (b.date || "") + (b.time || "");
       return kb.localeCompare(ka);
     });
-    const debts     = Object.values(debtObj);
-    const templates = Object.values(tmplObj);
+    const debts        = Object.values(debtObj);
+    const templates    = Object.values(tmplObj);
+    const orders       = Array.isArray(ordObj) ? ordObj.filter(Boolean) : Object.values(ordObj);
+    const cashIn       = Object.values(ciObj);
+    const suppliers    = Object.values(supObj);
+    const debtPayments = Object.values(dpObj);
 
     const data = {
-      version:     1,
+      version:     2,
       exportedAt:  new Date().toISOString(),
       source:      "firebase",
       history,
       debts,
       templates,
+      orders,
+      cashIn,
+      suppliers,
+      debtPayments,
       cashBalance: bal.cash || 0,
       cardBalance: bal.card || 0,
       tgToken:     sett.tg_token || "",

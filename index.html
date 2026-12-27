@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=8"/>
+  <link rel="stylesheet" href="style.css?v=9"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -114,6 +114,10 @@
           <input id="addCashBalance" type="number" class="field inp-flex" placeholder="Кассага пул қўшиш" onkeydown="if(event.key==='Enter')addToCashBalance()"/>
           <button class="add-btn green-btn" onclick="addToCashBalance()">+</button>
         </div>
+        <div class="cash-meta-row">
+          <input id="addCashFrom" type="text" class="field" placeholder="Кимдан / изоҳ (ихтиёрий)" onkeydown="if(event.key==='Enter')addToCashBalance()"/>
+          <button type="button" class="cash-log-btn" onclick="openCashInModal()">📜 Киримлар</button>
+        </div>
       </div>
     </div>
 
@@ -142,20 +146,43 @@
       <div class="prog-fill" id="progFill" style="width:0%"></div>
     </div>
 
+    <!-- ЗАКАЗ / ХАРИД РЎЙХАТИ (ЧЕК-ЛИСТ) -->
+    <div class="card" id="orderCard">
+      <div class="section-head order-head" onclick="toggleOrderCard()">
+        <span class="section-icon">📝</span>
+        <span class="section-label">Заказ рўйхати</span>
+        <span class="count-badge order-badge" id="order-count">0/0</span>
+        <span id="orderChevron" class="order-chevron">▾</span>
+      </div>
+      <div id="orderBody">
+        <div class="order-add-row">
+          <input id="orderInp" class="field" placeholder="Гўшт 20кг, Ун 5қоп (вергул билан ҳам мумкин)" autocomplete="off" onkeydown="if(event.key==='Enter')addOrderItem()"/>
+          <button type="button" class="add-btn" style="background:var(--blue);margin-bottom:0" onclick="addOrderItem()">+</button>
+        </div>
+        <div id="orderList" class="order-list"></div>
+        <div id="orderFooter" class="order-footer" style="display:none">
+          <button type="button" class="order-clear-btn" onclick="clearDoneOrders()">✓ Олинганларни тозалаш</button>
+          <button type="button" class="order-clear-btn danger" onclick="clearAllOrders()">🗑 Ҳаммасини</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ТЕЗ ҚЎШИШ (QUICK ADD) - НАҚД -->
     <div class="quick-add-bar">
       <button class="qa-mic-btn" id="micBtn" onclick="toggleVoice()" title="Овозли киритиш">🎤</button>
       <div style="display:flex;gap:6px;align-items:center;flex:1;min-width:0">
       <button onclick="bzOpenCameraAI()" title="Kamera bilan tovar qo'shish"
         style="width:42px;height:42px;border-radius:var(--radius-xs);border:none;background:var(--purple-bg);color:var(--purple);font-size:1.2rem;cursor:pointer;flex-shrink:0">📸</button>
-      <input id="cashInp" class="field qa-inp" placeholder="Мош 10кг (15000) 150000"
+      <input id="cashInp" class="field qa-inp" placeholder="Мош 10кг (15000) 150000 ёки Ун 5қоп * 180000"
              autocomplete="off" autocorrect="off" spellcheck="false"
+             oninput="bzUpdatePriceCompare()"
              onkeydown="if(event.key==='Enter')addCash()"/>
       <button class="add-btn" onclick="addTemplate()" style="background:var(--orange)" title="Шаблонга сақлаш">📌</button>
       <button class="add-btn green-btn" onclick="addCash()">+</button>
       </div><!-- camera flex div end -->
     </div>
     <div id="voiceStatus" style="display:none;font-size:.78rem;color:var(--blue);text-align:center;padding:4px 16px;animation:pulse 1s infinite">🎤 Гапиряпсиз...</div>
+    <div id="priceCompareBar" class="price-compare-bar" style="display:none"></div>
 
     <!-- ТЕЗКОР ТУГМАЛАР (QUICK CHIPS) -->
     <div class="quick-chips-wrapper">
@@ -181,7 +208,10 @@
         <span class="date-chip" id="cashDateChip"></span>
         <span class="count-badge cash-badge" id="cash-count">0</span>
       </div>
-      <p class="hint-text">Формат: <code>Мош 10кг (15000) 150000</code> ёки <code>Кийим 80000</code></p>
+      <p class="hint-text">Формат: <code>Мош 10кг (15000) 150000</code>, <code>Ун 5қоп * 180000</code> ёки <code>Ёғ 10л 180000</code></p>
+      <div class="repeat-row">
+        <button type="button" class="repeat-last-btn" onclick="repeatLastPurchase()">🔁 Охирги закупкани такрорлаш</button>
+      </div>
       <!-- Шаблонлар -->
       <div id="templateList" style="margin-top:4px"></div>
       <div id="cashList" class="item-list"></div>
@@ -190,6 +220,30 @@
       </div>
     </div>
     
+    <!-- ҚЎШИМЧА ХАРАЖАТЛАР (ЙЎЛ КИРА, ДОСТАВКА, АРАВАКАШ, ПАКЕТ) -->
+    <div class="card" id="extraCard">
+      <div class="section-head">
+        <span class="section-icon">🚚</span>
+        <span class="section-label">Қўшимча харажатлар</span>
+        <span class="count-badge extra-badge" id="extra-count">0</span>
+      </div>
+      <div class="extra-chips">
+        <button type="button" class="extra-chip" onclick="quickFillExtra('Йўл кира')">🚕 Йўл кира</button>
+        <button type="button" class="extra-chip" onclick="quickFillExtra('Доставка')">🚚 Доставка</button>
+        <button type="button" class="extra-chip" onclick="quickFillExtra('Аравакаш')">🛒 Аравакаш</button>
+        <button type="button" class="extra-chip" onclick="quickFillExtra('Пакет')">🛍️ Пакет</button>
+      </div>
+      <div class="extra-add-row">
+        <input id="extraNameInp" type="text" class="field" placeholder="Номи (Йўл кира...)" style="flex:1.2" onkeydown="if(event.key==='Enter')document.getElementById('extraAmtInp').focus()"/>
+        <input id="extraAmtInp" type="number" class="field" placeholder="Сумма" style="flex:1" onkeydown="if(event.key==='Enter')addExtraExpense()"/>
+        <button type="button" class="add-btn" style="background:var(--orange);margin-bottom:0" onclick="addExtraExpense()">+</button>
+      </div>
+      <div id="extraList" class="item-list"></div>
+      <div class="subtotal extra-subtotal" id="extraSub" style="display:none">
+        Қўшимча жами: <b id="extraSubVal">0</b> сўм
+      </div>
+    </div>
+
     <div class="card">
       <div class="section-head">
         <span class="section-icon">📝</span>
@@ -202,6 +256,7 @@
       <button class="finish-btn" id="finishBtn" onclick="finish()">✅ Тугатиш ва TG юбориш</button>
       <button class="receipt-btn" onclick="showReceipt()" id="receiptBtn" style="display:none">🧾 Чек</button>
     </div>
+    <button type="button" class="sverka-btn" onclick="openSverkaModal()">📊 Кунлик сверка (Касса ҳисоботи)</button>
     <pre id="report" class="report-box" style="display:none"></pre>
     <div style="height:80px"></div>
   </div>
@@ -229,6 +284,7 @@
         <input type="date" id="debtDate" class="field"/>
         <input type="text" id="debtWho" class="field" placeholder="Ким (ихтиёрий)"/>
       </div>
+      <div id="supplierQuickChips" class="supplier-chips"></div>
     </div>
 
     <div class="card">
@@ -248,6 +304,10 @@
         </div>
       </div>
 
+      <div class="debt-tools-row">
+        <button type="button" class="debt-tool-btn" onclick="openSuppliersModal()">👥 Сотувчилар</button>
+        <button type="button" class="debt-tool-btn" onclick="openDebtPaymentsModal()">📜 Тўловлар тарихи</button>
+      </div>
       <button onclick="sendDebtSummary()" style="width:100%; padding:11px; border:none; border-radius:10px; background:var(--blue); color:#fff; cursor:pointer; font-size:.85rem; font-weight:600; margin-bottom:12px; font-family:inherit;">✈️ Қарзларни Телеграмга юбориш</button>
 
       <div id="allDebtList" class="item-list"></div>
@@ -285,6 +345,7 @@
           📊 Excel (CSV)
         </button>
       </div>
+      <button type="button" onclick="openSverkaModal()" style="width:100%;margin-bottom:8px;padding:8px 10px;background:var(--orange-bg);color:var(--orange);border:none;border-radius:8px;font-weight:600;font-size:.8rem;cursor:pointer;font-family:inherit">📊 Кунлик сверка ҳисоботи</button>
       <div id="histMarketFilter" style="display:flex;gap:6px;flex-wrap:wrap"></div>
     </div>
 
@@ -562,13 +623,101 @@
   </div>
 </div>
 
+<!-- CASH-IN JOURNAL MODAL -->
+<div class="modal-bg" id="cashInModal" onclick="closeCashInModal(event)">
+  <div class="modal-box" style="max-width:480px;max-height:86vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">📜 Касса киримлари</p>
+      <button type="button" onclick="closeCashInModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <div id="cashInSummary" class="debt-summary" style="background:var(--green-bg);color:var(--green)"></div>
+    <div id="cashInList" class="item-list" style="max-height:55vh"></div>
+    <button type="button" class="modal-cancel" style="width:100%;margin-top:12px" onclick="closeCashInModal()">Ёпиш</button>
+  </div>
+</div>
+
+<!-- DEBT PAYMENT MODAL -->
+<div class="modal-bg" id="debtPayModal" onclick="closeDebtPayModal(event)">
+  <div class="modal-box" style="max-width:420px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">💵 Қарзни тўлаш</p>
+      <button type="button" onclick="closeDebtPayModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <div id="debtPayInfo" class="modal-hint"></div>
+    <label class="field-label">Тўлов суммаси (сўм)</label>
+    <input type="number" id="debtPayAmount" class="field" placeholder="Масалан: 200000"/>
+    <label style="display:flex;align-items:center;gap:8px;font-size:.84rem;color:var(--text);margin:4px 0 10px;cursor:pointer">
+      <input type="checkbox" id="debtPayFromCash" checked style="width:18px;height:18px;accent-color:var(--blue)"/>
+      Нақд кассадан ечиш
+    </label>
+    <label class="field-label">Изоҳ (ихтиёрий)</label>
+    <input type="text" id="debtPayNote" class="field" placeholder="Аванс / тўлиқ тўлов..."/>
+    <div class="modal-btns">
+      <button type="button" class="modal-cancel" onclick="closeDebtPayModal()">Бекор</button>
+      <button type="button" class="modal-save" style="background:var(--green)" onclick="confirmDebtPayment()">✅ Тўлаш</button>
+    </div>
+  </div>
+</div>
+
+<!-- DEBT PAYMENTS HISTORY MODAL -->
+<div class="modal-bg" id="debtPaymentsModal" onclick="closeDebtPaymentsModal(event)">
+  <div class="modal-box" style="max-width:480px;max-height:86vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">📜 Тўланган қарзлар тарихи</p>
+      <button type="button" onclick="closeDebtPaymentsModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <div id="debtPayHistSummary" class="debt-summary" style="background:var(--blue-bg);color:var(--blue)"></div>
+    <div id="debtPayHistList" class="item-list" style="max-height:55vh"></div>
+    <button type="button" class="modal-cancel" style="width:100%;margin-top:12px" onclick="closeDebtPaymentsModal()">Ёпиш</button>
+  </div>
+</div>
+
+<!-- SUPPLIERS MODAL -->
+<div class="modal-bg" id="suppliersModal" onclick="closeSuppliersModal(event)">
+  <div class="modal-box" style="max-width:480px;max-height:88vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">👥 Сотувчилар (Поставшиклар)</p>
+      <button type="button" onclick="closeSuppliersModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <div class="supplier-form">
+      <div class="two-col">
+        <input type="text" id="supName" class="field" placeholder="Исми / номи *" style="margin-bottom:0"/>
+        <input type="text" id="supMarket" class="field" placeholder="Точка (Куйлик...)" style="margin-bottom:0"/>
+      </div>
+      <div class="two-col" style="margin-top:6px">
+        <input type="tel" id="supPhone" class="field" placeholder="Телефон (+998...)" style="margin-bottom:0"/>
+        <input type="text" id="supNote" class="field" placeholder="Раста / изоҳ" style="margin-bottom:0"/>
+      </div>
+      <button type="button" class="modal-save" style="width:100%;margin-top:8px;padding:10px" onclick="addSupplier()">➕ Сотувчи қўшиш</button>
+    </div>
+    <div id="suppliersList" class="item-list" style="max-height:42vh;margin-top:10px"></div>
+    <button type="button" class="modal-cancel" style="width:100%;margin-top:10px" onclick="closeSuppliersModal()">Ёпиш</button>
+  </div>
+</div>
+
+<!-- DAILY SVERKA MODAL -->
+<div class="modal-bg" id="sverkaModal" onclick="closeSverkaModal(event)">
+  <div class="modal-box" style="max-width:480px;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">📊 Кунлик касса сверкаси</p>
+      <button type="button" onclick="closeSverkaModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <input type="date" id="sverkaDate" class="field" onchange="renderSverkaContent()"/>
+    <pre id="sverkaContent" class="report-box" style="margin-bottom:10px;background:var(--bg)"></pre>
+    <div class="modal-btns">
+      <button type="button" class="modal-cancel" onclick="copySverkaReport()">📋 Нусха олиш</button>
+      <button type="button" class="modal-save" onclick="sendSverkaReport()">✈️ TG га юбориш</button>
+    </div>
+  </div>
+</div>
+
 <!-- CONFETTI -->
 <canvas id="confettiCanvas" style="position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9999;display:none"></canvas>
 
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
-<script src="firebase.js?v=4"></script>
-<script src="app.js?v=15"></script>
+<script src="firebase.js?v=5"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

@@ -38,16 +38,20 @@ function setCashBalance(amount) {
 
 function addToCashBalance() {
   const inp = document.getElementById("addCashBalance");
+  const fromInp = document.getElementById("addCashFrom");
   const val = +inp.value;
   if (!val || val <= 0) { 
     showToast("⚠️ Миқдорни киритинг"); 
     return; 
   }
+  const from = fromInp ? fromInp.value.trim() : "";
   const newBalance = getCashBalance() + val;
   setCashBalance(newBalance);
+  addCashInRecord(val, from, "", getPurchaseDate(), newBalance);
   inp.value = "";
+  if (fromInp) fromInp.value = "";
   updateStats();
-  showToast("✅ Кассага " + fmt(val) + " сўм қўшилди");
+  showToast("✅ Кассага " + fmt(val) + " сўм қўшилди" + (from ? " (" + from + ")" : ""));
 }
 
 /* ── KARTA BALANS ── */
@@ -78,6 +82,9 @@ function addToCardBalance() {
 /* ── STATE ── */
 let cashItems = [];
 let cardItems = [];
+let extraExpenses = [];
+let _activeOrderId = null;
+let _payingDebtIdx = null;
 let itemSeq = 0;
 let period    = "week";
 let barInst   = null;
@@ -196,6 +203,42 @@ const esc    = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace
 window.fmt = fmt;
 window.fmtD = fmtD;
 window.esc = esc;
+
+/* ── UNITS & ENTRY TOTAL HELPERS ── */
+const UNIT_MAP = {
+  "кг": "кг", "kg": "кг", "килограмм": "кг", "кило": "кг", "kilo": "кг", "kilogramm": "кг",
+  "гр": "гр", "gr": "гр", "г": "гр", "грамм": "гр", "gramm": "гр", "gram": "гр",
+  "л": "л", "l": "л", "литр": "л", "litr": "л",
+  "дона": "дона", "dona": "дона", "шт": "дона", "sht": "дона",
+  "қоп": "қоп", "qop": "қоп", "коп": "қоп", "kop": "қоп",
+  "ящик": "ящик", "yashik": "ящик", "яш": "ящик", "yash": "ящик",
+  "пачка": "пачка", "pachka": "пачка", "пач": "пачка", "pach": "пачка",
+  "блок": "блок", "blok": "блок",
+  "банка": "банка", "banka": "банка",
+  "боғ": "боғ", "бог": "боғ", "bog'": "боғ", "bogʻ": "боғ", "bog": "боғ"
+};
+const UNIT_PATTERN = "килограмм|kilogramm|пачка|pachka|ящик|yashik|банка|banka|грамм|gramm|gram|кило|kilo|литр|litr|дона|dona|блок|blok|bog'|bogʻ|қоп|qop|коп|kop|пач|pach|яш|yash|боғ|бог|bog|шт|sht|кг|kg|гр|gr|г|л|l";
+const UNIT_CHOICES = ["кг", "гр", "л", "дона", "қоп", "ящик", "пачка", "блок", "банка", "боғ"];
+
+function normalizeUnit(raw) {
+  if (!raw) return "кг";
+  const key = String(raw).toLowerCase().trim();
+  return UNIT_MAP[key] || key || "кг";
+}
+function itemUnit(it) {
+  return (it && it.unit) ? normalizeUnit(it.unit) : "кг";
+}
+function formatQty(it) {
+  if (!it || !it.kg) return "";
+  return `${it.kg}${itemUnit(it)}`;
+}
+function entryTotalSpent(e) {
+  return (e?.cashTotal ?? e?.spent ?? 0) + (e?.cardTotal || 0) + (e?.extraTotal || 0);
+}
+window.normalizeUnit = normalizeUnit;
+window.itemUnit = itemUnit;
+window.formatQty = formatQty;
+window.entryTotalSpent = entryTotalSpent;
 
 /* ── MARKET SELECT ── */
 function selectMarket(btn, name) {
@@ -321,13 +364,14 @@ async function bzTgHandleMessage(msg, token) {
     return;
   }
 
-  // Tovar kiritish: "Go'sht 50000" yoki "Un 5kg 45000"
-  const match = text.match(/^(.+?)\s+(\d+(?:[.,]\d+)?(?:kg|кг))?\s*(\d{3,})$/i);
-  if (match) {
-    const name  = match[1].trim();
-    const kg    = match[2] ? parseFloat(match[2].replace(",", ".")) : null;
-    const price = parseInt(match[3].replace(/[.,]/g,""), 10);
-    const unitPrice = (kg && kg > 0) ? Math.round(price / kg) : null;
+  // Tovar kiritish: "Go'sht 50000", "Un 5qop 900000", "Yog' 10l * 18000"
+  const parsedTg = parse(text);
+  if (parsedTg) {
+    const name = parsedTg.name;
+    const kg = parsedTg.kg || "";
+    const unit = parsedTg.kg ? (parsedTg.unit || "кг") : "";
+    const unitPrice = parsedTg.unitPrice;
+    const price = parsedTg.totalPrice;
 
     // Deduct from cash balance
     const curCash = getCashBalance();
@@ -340,15 +384,16 @@ async function bzTgHandleMessage(msg, token) {
     // Quick add sifatida saqlaymiz
     const h = safeGetJSON("bz_history", []);
     const today2 = today();
+    const newItem = { name, kg, unit: unit || null, unitPrice, totalPrice: price };
 
     // Bugungi bozor bor bo'lsa unga qo'shamiz
     const todayEntry = h.find(e => e.date === today2 && e.market === market);
     if (todayEntry) {
       if (!todayEntry.cashItems) todayEntry.cashItems = [];
-      todayEntry.cashItems.push({ name, kg: kg||"", unitPrice: unitPrice, totalPrice: price });
+      todayEntry.cashItems.push(newItem);
       todayEntry.cashTotal = (todayEntry.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
       todayEntry.spent = todayEntry.cashTotal;
-      todayEntry.balance = newCash;
+      todayEntry.balance = (todayEntry.cashBalance ?? curCash) - todayEntry.cashTotal - (todayEntry.extraTotal || 0);
       if (typeof bzSaveHistoryEntry === "function") bzSaveHistoryEntry(todayEntry);
       sortHistoryDesc(h);
       localStorage.setItem("bz_history", JSON.stringify(h));
@@ -358,11 +403,13 @@ async function bzTgHandleMessage(msg, token) {
         date: today2,
         time: new Date().toTimeString().slice(0,5),
         market,
-        cashItems: [{ name, kg: kg||"", unitPrice: unitPrice, totalPrice: price }],
+        cashItems: [newItem],
         cashTotal: price,
         spent: price,
         cardItems: [],
         cardTotal: 0,
+        extraExpenses: [],
+        extraTotal: 0,
         cashBalance: curCash,
         cardBalance: getCardBalance(),
         balance: newCash,
@@ -378,8 +425,9 @@ async function bzTgHandleMessage(msg, token) {
     if (typeof updateDashboard === "function") updateDashboard();
     if (typeof updateStats === "function") updateStats();
 
+    const qtyText = formatQty(parsedTg);
     await bzTgReply(token, chatId,
-      `✅ Kiritildi: *${name}*${kg ? ` ${kg}кг` : ""} — *${fmt(price)} сўм*`
+      `✅ Kiritildi: *${name}*${qtyText ? ` ${qtyText}` : ""} — *${fmt(price)} сўм*`
     );
     return;
   }
@@ -738,19 +786,119 @@ function bzCamAddItem(name, price, type) {
 }
 
 /* ══════════════════════════════════════════
-   📈 TOVAR NARX TARIXI (O'chirilgan - qulay va tez yozish uchun)
+   📈 TOVAR NARX TARIXI BILAN TEZKOR SOLISHTIRISH
 ══════════════════════════════════════════ */
-function bzGetLastPrice() { return null; }
-function bzShowPriceHint() {}
+function bzFindLastItemPrice(queryName) {
+  if (!queryName || queryName.trim().length < 2) return null;
+  const cQ = bzCanonicalName(queryName.trim());
+  if (!cQ) return null;
+  const h = sortHistoryDesc([...safeGetJSON("bz_history", [])]);
+  let partialMatch = null;
+  for (const entry of h) {
+    const items = [...(entry.cashItems || []), ...(entry.cardItems || [])];
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (!it || !it.name) continue;
+      const cName = bzCanonicalName(it.name);
+      if (cName === cQ) {
+        return {
+          name: it.name,
+          unitPrice: it.unitPrice || null,
+          totalPrice: it.totalPrice || 0,
+          kg: it.kg || null,
+          unit: it.unit ? normalizeUnit(it.unit) : "кг",
+          date: entry.date || "",
+          market: entry.market || "—"
+        };
+      }
+      if (!partialMatch && cQ.length >= 3 && (cName.startsWith(cQ) || cName.includes(cQ))) {
+        partialMatch = {
+          name: it.name,
+          unitPrice: it.unitPrice || null,
+          totalPrice: it.totalPrice || 0,
+          kg: it.kg || null,
+          unit: it.unit ? normalizeUnit(it.unit) : "кг",
+          date: entry.date || "",
+          market: entry.market || "—"
+        };
+      }
+    }
+  }
+  return partialMatch;
+}
+function bzGetLastPrice(name) {
+  return bzFindLastItemPrice(name);
+}
+function bzUpdatePriceCompare() {
+  const inp = document.getElementById("cashInp");
+  const bar = document.getElementById("priceCompareBar");
+  const val = inp ? inp.value.trim() : "";
+  if (!val) {
+    _activeOrderId = null;
+    if (bar) { bar.style.display = "none"; bar.innerHTML = ""; }
+    return;
+  }
+  if (!bar) return;
+
+  const parsed = parse(val);
+  const namePart = parsed ? parsed.name : val.replace(/\s+[\d.,*()].*$/, "").trim();
+  if (!namePart || namePart.length < 2) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+
+  const last = bzFindLastItemPrice(namePart);
+  if (!last) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+
+  const hasBothUnit = Boolean(parsed && parsed.unitPrice && last.unitPrice);
+  const refPrice = hasBothUnit ? last.unitPrice : (last.unitPrice || last.totalPrice);
+  const refSuffix = last.unitPrice ? " / " + (last.unit || "кг") : "";
+
+  let html = `📊 Охирги: <b>${esc(last.name)}</b> — <b>${fmt(refPrice)} сўм${esc(refSuffix)}</b> (${fmtD(last.date)} · ${esc(last.market)})`;
+  let cls = "neutral";
+
+  if (parsed) {
+    const curPrice = hasBothUnit
+      ? parsed.unitPrice
+      : (last.unitPrice && parsed.unitPrice ? parsed.unitPrice : parsed.totalPrice);
+    const compareBase = last.unitPrice && parsed.unitPrice ? last.unitPrice : last.totalPrice;
+    if (curPrice > 0 && compareBase > 0) {
+      const diff = curPrice - compareBase;
+      const pct = Math.round((Math.abs(diff) / compareBase) * 100);
+      if (diff > 0) {
+        cls = "up";
+        html += `<br>📈 <b>+${fmt(diff)} сўм (+${pct}%)</b> қимматроқ`;
+      } else if (diff < 0) {
+        cls = "down";
+        html += `<br>📉 <b>${fmt(diff)} сўм (-${pct}%)</b> арзонроқ`;
+      } else {
+        cls = "same";
+        html += `<br>✅ <b>Ўша нарх</b>`;
+      }
+    }
+  }
+
+  bar.className = "price-compare-bar " + cls;
+  bar.innerHTML = html;
+  bar.style.display = "block";
+}
+function bzShowPriceHint() { bzUpdatePriceCompare(); }
 function bzRemovePriceHint(inputEl) {
   if (!inputEl) return;
-  const hint = document.getElementById("bzPriceHint_" + inputEl.id);
-  if (hint) hint.remove();
+  const bar = document.getElementById("priceCompareBar");
+  if (bar) bar.style.display = "none";
 }
 function bzAttachPriceHints() {
-  // Foydalanuvchiga xalal bermasligi uchun input hintlari butunlay o'chirildi
-  const hint = document.getElementById("bzPriceHint_cashInp");
-  if (hint) hint.remove();
+  const inp = document.getElementById("cashInp");
+  if (inp && !inp.dataset.priceCompareBound) {
+    inp.dataset.priceCompareBound = "1";
+    inp.addEventListener("input", bzUpdatePriceCompare);
+  }
 }
 
 /* ══════════════════════════════════════════
@@ -802,14 +950,14 @@ async function bzSendWeeklyReport() {
 
   if (!thisWeek.length) return;
 
-  const total = thisWeek.reduce((s, e) => s + (e.cashTotal||0) + (e.cardTotal||0), 0);
+  const total = thisWeek.reduce((s, e) => s + entryTotalSpent(e), 0);
   const count = thisWeek.length;
 
   // Bozorlar bo'yicha
   const mkts = {};
   thisWeek.forEach(e => {
     const m = e.market || "Boshqa";
-    mkts[m] = (mkts[m] || 0) + (e.cashTotal||0) + (e.cardTotal||0);
+    mkts[m] = (mkts[m] || 0) + entryTotalSpent(e);
   });
   const mktLines = Object.entries(mkts)
     .sort((a,b) => b[1]-a[1])
@@ -851,9 +999,10 @@ async function bzSendMonthlyReport() {
 
   if (!thisMonth.length) return;
 
-  const total = thisMonth.reduce((s,e) => s + (e.cashTotal||0) + (e.cardTotal||0), 0);
+  const total = thisMonth.reduce((s,e) => s + entryTotalSpent(e), 0);
   const cash  = thisMonth.reduce((s,e) => s + (e.cashTotal||0), 0);
   const card  = thisMonth.reduce((s,e) => s + (e.cardTotal||0), 0);
+  const extra = thisMonth.reduce((s,e) => s + (e.extraTotal||0), 0);
   const count = thisMonth.length;
   const avg   = Math.round(total / count);
 
@@ -881,6 +1030,8 @@ async function bzSendMonthlyReport() {
 ` +
     `💳 Карта: ${fmt(card)} сўм
 ` +
+    (extra > 0 ? `🚚 Қўшимча: ${fmt(extra)} сўм
+` : ``) +
     `🛒 Bozor: ${count} ta
 ` +
     `📊 O'rtacha: ${fmt(avg)} сўм
@@ -1042,8 +1193,8 @@ function goTab(name) {
   document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
   document.getElementById("tab-" + name).classList.add("active");
   document.getElementById("ni-" + name).classList.add("active");
-  if (name === "main")    { updateStats(); updateDashboard(); }
-  if (name === "debt")    renderAllDebts();
+  if (name === "main")    { updateStats(); updateDashboard(); renderOrders(); renderExtraExpenses(); }
+  if (name === "debt")    { renderAllDebts(); renderSupplierQuickChips(); }
   if (name === "history") renderHistory();
   if (name === "chart")   { updateCharts(); renderMonthCompare(); renderPriceHistory(); renderTopExpenses(); }
 }
@@ -1087,35 +1238,41 @@ function initSwipe() {
 function parse(input) {
   if (!input || typeof input !== "string") return null;
   const s = input.trim();
-  // 1. Format: Nomi 10кг (15000) 150000 yoki 1,5 kg (15 000) 22 500
-  const m1 = s.match(/^(.+?)\s+([\d.,]+)\s*(?:кг|kg)\s+\((\d[\d ]*)\)\s+(\d[\d ]*)$/i);
+  const uRgx = new RegExp(`^(.+?)\\s+([\\d.,]+)\\s*(${UNIT_PATTERN})\\s+\\((\\d[\\d ]*)\\)\\s+(\\d[\\d ]*)$`, "i");
+  // 1. Format: Nomi 10кг (15000) 150000 yoki Un 5қоп (180000) 900000
+  const m1 = s.match(uRgx);
   if (m1) {
     const kg = m1[2].replace(',', '.');
-    const unitPrice = +m1[3].replace(/\s/g, '');
-    const totalPrice = +m1[4].replace(/\s/g, '');
+    const unit = normalizeUnit(m1[3]);
+    const unitPrice = +m1[4].replace(/\s/g, '');
+    const totalPrice = +m1[5].replace(/\s/g, '');
     if (totalPrice <= 0 || isNaN(totalPrice)) return null;
-    return { name: m1[1].trim(), kg, unitPrice, totalPrice };
+    return { name: m1[1].trim(), kg, unit, unitPrice, totalPrice };
   }
 
-  // 2. Format: Nomi 10 * 15000 yoki 1.5*15000 yoki 1,5 * 15 000
-  const mMul = s.match(/^(.+?)\s+([\d.,]+)\s*(?:кг|kg)?\s*\*\s*(\d[\d ]*)$/i);
+  // 2. Format: Nomi 5қоп * 180000 yoki 1.5*15000 yoki 10л * 18 000
+  const mulRgx = new RegExp(`^(.+?)\\s+([\\d.,]+)\\s*(${UNIT_PATTERN})?\\s*\\*\\s*(\\d[\\d ]*)$`, "i");
+  const mMul = s.match(mulRgx);
   if (mMul) {
     const kg = mMul[2].replace(',', '.');
-    const unitPrice = +mMul[3].replace(/\s/g, '');
+    const unit = mMul[3] ? normalizeUnit(mMul[3]) : "кг";
+    const unitPrice = +mMul[4].replace(/\s/g, '');
     const totalPrice = Math.round(+kg * unitPrice);
     if (totalPrice <= 0 || isNaN(totalPrice)) return null;
-    return { name: mMul[1].trim(), kg, unitPrice, totalPrice };
+    return { name: mMul[1].trim(), kg, unit, unitPrice, totalPrice };
   }
 
-  // 3. Format: Nomi 5кг 200000 yoki 2.5 kg 200000
-  const mKgOnly = s.match(/^(.+?)\s+([\d.,]+)\s*(?:кг|kg)\s+(\d[\d ]*)$/i);
+  // 3. Format: Nomi 5кг 200000, Un 5қоп 900000, Yog' 10л 180000
+  const qtyRgx = new RegExp(`^(.+?)\\s+([\\d.,]+)\\s*(${UNIT_PATTERN})\\s+(\\d[\\d ]*)$`, "i");
+  const mKgOnly = s.match(qtyRgx);
   if (mKgOnly) {
     const kg = mKgOnly[2].replace(',', '.');
-    const totalPrice = +mKgOnly[3].replace(/\s/g, '');
+    const unit = normalizeUnit(mKgOnly[3]);
+    const totalPrice = +mKgOnly[4].replace(/\s/g, '');
     if (totalPrice <= 0 || isNaN(totalPrice)) return null;
     const numKg = +kg;
     const unitPrice = numKg > 0 ? Math.round(totalPrice / numKg) : null;
-    return { name: mKgOnly[1].trim(), kg, unitPrice, totalPrice };
+    return { name: mKgOnly[1].trim(), kg, unit, unitPrice, totalPrice };
   }
 
   // 4. Format: Nomi 150000 yoki Nomi 150 000
@@ -1123,7 +1280,7 @@ function parse(input) {
   if (m2) {
     const totalPrice = +m2[2].replace(/\s/g, '');
     if (totalPrice <= 0 || isNaN(totalPrice)) return null;
-    return { name: m2[1].trim(), kg: null, unitPrice: null, totalPrice };
+    return { name: m2[1].trim(), kg: null, unit: null, unitPrice: null, totalPrice };
   }
 
   return null;
@@ -1131,10 +1288,11 @@ function parse(input) {
 
 function formatItemForInput(it) {
   if (!it) return "";
-  if (it.kg && it.unitPrice) {
-    return `${it.name} ${it.kg}кг (${it.unitPrice}) ${it.totalPrice}`;
-  } else if (it.kg) {
-    return `${it.name} ${it.kg}кг ${it.totalPrice}`;
+  const qty = formatQty(it);
+  if (qty && it.unitPrice) {
+    return `${it.name} ${qty} (${it.unitPrice}) ${it.totalPrice}`;
+  } else if (qty) {
+    return `${it.name} ${qty} ${it.totalPrice}`;
   } else {
     return `${it.name} ${it.totalPrice}`;
   }
@@ -1180,7 +1338,23 @@ function addCash() {
   p.market = getMarket();
   p.date = getPurchaseDate();
   cashItems.push(p);
+
+  // Агар Заказ рўйхатидан олинган бўлса, автоматик бажарилди деб белгилаймиз
+  if (_activeOrderId !== null) {
+    const orders = getOrders();
+    const ord = orders.find(o => o.id === _activeOrderId);
+    if (ord) {
+      ord.done = true;
+      ord.boughtPrice = p.totalPrice;
+      saveOrders(orders);
+      renderOrders();
+    }
+    _activeOrderId = null;
+  }
+
   inp.value = "";
+  const cmpBar = document.getElementById("priceCompareBar");
+  if (cmpBar) { cmpBar.style.display = "none"; cmpBar.innerHTML = ""; }
   inp.focus();
   renderCash();
   updateStats();
@@ -1205,8 +1379,8 @@ function renderCash() {
   list.innerHTML = cashItems.map((it,i) => `
     <div class="item-row" id="item-row-${i}">
       <div class="item-body">
-        <div class="item-name">${esc(it.name)}${it.kg?` <span style="font-weight:400;color:var(--text2);font-size:.78rem">${it.kg}кг</span>`:""}</div>
-        ${it.unitPrice?`<div class="item-sub">1кг = ${fmt(it.unitPrice)} сўм</div>`:""}
+        <div class="item-name">${esc(it.name)}${it.kg?` <span style="font-weight:400;color:var(--text2);font-size:.78rem">${esc(formatQty(it))}</span>`:""}</div>
+        ${it.unitPrice?`<div class="item-sub">1${esc(itemUnit(it))} = ${fmt(it.unitPrice)} сўм</div>`:""}
       </div>
       <span class="item-price">${fmt(it.totalPrice)}</span>
       <div class="row-btns">
@@ -1268,8 +1442,8 @@ function renderCard() {
   list.innerHTML = cardItems.map((it,i) => `
     <div class="item-row" id="card-row-${i}" style="border-left:3px solid var(--purple);padding-left:10px">
       <div class="item-body">
-        <div class="item-name">${esc(it.name)}${it.kg?` <span style="font-weight:400;color:var(--text2);font-size:.78rem">${it.kg}кг</span>`:""}</div>
-        ${it.unitPrice?`<div class="item-sub">1кг = ${fmt(it.unitPrice)} сўм</div>`:""}
+        <div class="item-name">${esc(it.name)}${it.kg?` <span style="font-weight:400;color:var(--text2);font-size:.78rem">${esc(formatQty(it))}</span>`:""}</div>
+        ${it.unitPrice?`<div class="item-sub">1${esc(itemUnit(it))} = ${fmt(it.unitPrice)} сўм</div>`:""}
       </div>
       <span class="item-price" style="color:var(--purple)">${fmt(it.totalPrice)}</span>
       <div class="row-btns">
@@ -1353,17 +1527,23 @@ function renderAllDebts() {
   
   list.innerHTML = [...allDebtsArray].reverse().map((d, idx) => {
     const originalIdx = allDebtsArray.length - 1 - idx;
+    const origAmt = d.originalAmount || (d.totalPrice + (d.paidAmount || 0));
+    const paidBadge = d.paidAmount > 0
+      ? `<div class="debt-progress">Тўланди: ${fmt(d.paidAmount)} / ${fmt(origAmt)} сўм</div>`
+      : "";
     return `
     <div class="debt-hist-item">
       <input type="checkbox" class="all-debt-checkbox" data-idx="${originalIdx}" onchange="updateAllDebtSelectAll()">
       <div style="flex:1">
         <div class="dhi-top">
-          <span class="dhi-name">${esc(d.name)}${d.kg?` ${d.kg}кг`:""}</span>
+          <span class="dhi-name">${esc(d.name)}${d.kg?` ${esc(formatQty(d))}`:""}</span>
           <span class="dhi-amt">${fmt(d.totalPrice)} сўм</span>
         </div>
         <div class="dhi-meta">📅 ${fmtD(d.date)}${d.who?" · 👤 "+esc(d.who):""} · 📍 ${esc(d.market||"—")}</div>
+        ${paidBadge}
       </div>
       <div class="row-btns">
+        <button class="row-btn debt-pay-btn" onclick="openDebtPayModal(${originalIdx})" title="Тўлаш">💵 Тўлаш</button>
         <button class="row-btn edit" onclick="editAllDebt(${originalIdx})">✏️</button>
         <button class="row-btn" onclick="deleteAllDebt(${originalIdx})">✕</button>
       </div>
@@ -1497,7 +1677,7 @@ function buildDebtSummaryReport() {
   const t = today();
   const hist = safeGetJSON("bz_history", []);
   const spendToday = hist.filter(e => e.date === t)
-    .reduce((s,e) => s + (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0), 0);
+    .reduce((s,e) => s + entryTotalSpent(e), 0);
 
   const remain = getCashBalance();
 
@@ -1537,7 +1717,9 @@ function clearAllDebts() {
 function updateStats() {
   const cashBalance = getCashBalance();
   const cashTotal   = cashItems.reduce((s,it) => s + it.totalPrice, 0);
-  const totalRemain = cashBalance - cashTotal;
+  const extraTotal  = extraExpenses.reduce((s,x) => s + (x.amount || 0), 0);
+  const cartTotal   = cashTotal + extraTotal;
+  const totalRemain = cashBalance - cartTotal;
 
   const incEl = document.getElementById("income");
   if (incEl) incEl.value = fmt(cashBalance) + " сўм";
@@ -1546,7 +1728,7 @@ function updateStats() {
   if (scKassa) scKassa.textContent = fmt(cashBalance) + " сўм";
 
   const scCash = document.getElementById("sc-cash");
-  if (scCash) scCash.textContent = fmt(cashTotal) + " сўм";
+  if (scCash) scCash.textContent = fmt(cartTotal) + " сўм";
 
   const debtsTotal = safeGetJSON("bz_debts", []).reduce((s,d) => s + (d.totalPrice||0), 0);
   const scDebt = document.getElementById("sc-debt");
@@ -1560,8 +1742,8 @@ function updateStats() {
     chip.className = "stat-chip " + (totalRemain < 0 ? "red" : totalRemain < cashBalance * 0.2 ? "orange" : "green");
   }
   
-  // Progress bar: naqd xarajatni kassa balansiga nisbatan
-  const pct = cashBalance > 0 ? Math.min(cashTotal / cashBalance * 100, 100) : 0;
+  // Progress bar: naqd + qo'shimcha xarajatni kassa balansiga nisbatan
+  const pct = cashBalance > 0 ? Math.min(cartTotal / cashBalance * 100, 100) : 0;
   const progFill = document.getElementById("progFill");
   if (progFill) {
     progFill.style.width = pct + "%";
@@ -1589,7 +1771,7 @@ function buildDebtSectionText(market, date) {
   let s = `\n\nКарзга товар:\n`;
   debts.forEach(d => {
     s += `• ${d.name}`;
-    if (d.kg) s += ` ${d.kg}кг`;
+    if (d.kg) s += ` ${formatQty(d)}`;
     if (d.unitPrice) s += ` (${fmt(d.unitPrice)})`;
     s += ` — ${fmt(d.totalPrice)} сўм\n`;
   });
@@ -1600,8 +1782,8 @@ function buildDebtSectionText(market, date) {
 
 function finish() {
   bzHaptic("success");
-  if (!cashItems.length && !cardItems.length) { 
-    showToast("⚠️ Товарлар йўқ!"); 
+  if (!cashItems.length && !cardItems.length && !extraExpenses.length) { 
+    showToast("⚠️ Товарлар ёки харажат йўқ!"); 
     return; 
   }
   if (!selectedMarket) { 
@@ -1637,11 +1819,16 @@ function finish() {
   });
   cashItems.forEach(it => groups[it.market].cash.push(it));
   cardItems.forEach(it => groups[it.market].card.push(it));
+  if (marketOrder.length === 0) {
+    groups[currentMarket] = { cash: [], card: [] };
+    marketOrder.push(currentMarket);
+  }
 
   const cashTotal   = cashItems.reduce((s,it) => s + it.totalPrice, 0);
   const cardTotal   = cardItems.reduce((s,it) => s + it.totalPrice, 0);
+  const extraTotal  = extraExpenses.reduce((s,x) => s + (x.amount || 0), 0);
   const totalBalance = cashBalanceStart + cardBalanceStart;
-  const totalSpent    = cashTotal + cardTotal;
+  const totalSpent    = cashTotal + cardTotal + extraTotal;
   const totalRemain   = totalBalance - totalSpent;
 
   let r = `Расход · ${dateStr}\n`;
@@ -1651,17 +1838,26 @@ function finish() {
   marketOrder.forEach(m => {
     const g = groups[m];
     const items = [...g.cash, ...g.card].sort((a,b) => (a.seq||0) - (b.seq||0));
+    if (!items.length) return;
     const mTotal = g.cash.reduce((s,it)=>s+it.totalPrice,0) + g.card.reduce((s,it)=>s+it.totalPrice,0);
     r += `📍 ${m}\n`;
     items.forEach(it => {
       r += `• ${it.name}`;
-      if (it.kg) r += ` ${it.kg}кг`;
+      if (it.kg) r += ` ${formatQty(it)}`;
       if (it.unitPrice) r += ` (${fmt(it.unitPrice)})`;
       r += ` — ${fmt(it.totalPrice)} сўм\n`;
     });
     r += `Расход: ${fmt(mTotal)} сўм\n`;
     r += `\n`;
   });
+
+  if (extraExpenses.length) {
+    r += `🚚 Қўшимча харажатлар:\n`;
+    extraExpenses.forEach(x => {
+      r += `• ${x.label} — ${fmt(x.amount)} сўм\n`;
+    });
+    r += `Қўшимча жами: ${fmt(extraTotal)} сўм\n\n`;
+  }
 
   if (note) {
     r += `📝 Изоҳ: ${note}\n`;
@@ -1680,21 +1876,26 @@ function finish() {
     });
   }
 
-  // Har bir bozor uchun alohida tarix yozuvi (statistikalar to'g'ri hisoblanishi uchun)
+  // Har bir bozor uchun alohida tarix yozuvi (qo'shimcha xarajatlar oxirgi yozuvga biriktiriladi)
   let runningCash = cashBalanceStart;
   let runningCard = cardBalanceStart;
-  marketOrder.forEach(m => {
+  const savedExtras = extraExpenses.map(x => ({ ...x, date: selectedDate }));
+  marketOrder.forEach((m, mIdx) => {
     const g = groups[m];
     const mCashTotal = g.cash.reduce((s,it)=>s+it.totalPrice,0);
     const mCardTotal = g.card.reduce((s,it)=>s+it.totalPrice,0);
+    const isLast = mIdx === marketOrder.length - 1;
+    const mExtras = isLast ? savedExtras : [];
+    const mExtraTotal = isLast ? extraTotal : 0;
     const entryCashBalance = runningCash;
     const entryCardBalance = runningCard;
-    runningCash -= mCashTotal;
+    runningCash -= (mCashTotal + mExtraTotal);
     runningCard -= mCardTotal;
 
     saveHistory({
       market: m, cashBalance: entryCashBalance, cardBalance: entryCardBalance,
       cashTotal: mCashTotal, cardTotal: mCardTotal,
+      extraExpenses: mExtras, extraTotal: mExtraTotal,
       spent: mCashTotal, balance: runningCash,
       cashItems: [...g.cash], cardItems: [...g.card],
       date: selectedDate, time: timeStr, note
@@ -1707,6 +1908,8 @@ function finish() {
     cardBalance: cardBalanceStart,
     cashTotal,
     cardTotal,
+    extraExpenses: savedExtras,
+    extraTotal,
     balance: runningCash,
     cashItems: [...cashItems],
     cardItems: [...cardItems],
@@ -1735,8 +1938,11 @@ function finish() {
 
   cashItems = [];
   cardItems = [];
+  extraExpenses = [];
+  _activeOrderId = null;
   renderCash();
   renderCard();
+  renderExtraExpenses();
   if (dateInputEl) dateInputEl.value = today();
   updatePurchaseDateUI();
   updateStats();
@@ -1925,6 +2131,7 @@ function renderHistory() {
             market: it.market || entry.market || "—",
             name: it.name,
             kg: it.kg,
+            unit: it.unit || null,
             unitPrice: it.unitPrice,
             totalPrice: it.totalPrice,
             type: type
@@ -1985,9 +2192,9 @@ function renderHistory() {
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
             <div>
               <div style="font-weight:700;font-size:.95rem;color:var(--text)">
-                ${isCard ? '💳' : '💰'} ${highlightMatch(esc(m.name), searchQ)}${m.kg ? ` <span style="font-weight:500;color:var(--text2);font-size:.82rem">${m.kg}кг</span>` : ''}
+                ${isCard ? '💳' : '💰'} ${highlightMatch(esc(m.name), searchQ)}${m.kg ? ` <span style="font-weight:500;color:var(--text2);font-size:.82rem">${esc(formatQty(m))}</span>` : ''}
               </div>
-              ${m.unitPrice ? `<div style="font-size:.78rem;color:var(--text2);margin-top:2px">1кг/дона = <b style="color:var(--blue)">${fmt(m.unitPrice)} сўм</b></div>` : ''}
+              ${m.unitPrice ? `<div style="font-size:.78rem;color:var(--text2);margin-top:2px">1${esc(itemUnit(m))} = <b style="color:var(--blue)">${fmt(m.unitPrice)} сўм</b></div>` : ''}
             </div>
             <div style="text-align:right;flex-shrink:0">
               <div style="font-weight:700;font-size:1.02rem;color:${isCard ? 'var(--purple)' : 'var(--orange)'}">
@@ -2017,10 +2224,10 @@ function renderHistory() {
   let filt = mon ? h.filter(e=>e.date&&e.date.startsWith(mon)) : h;
   if (selMkt) filt = filt.filter(e=>e.market===selMkt);
   if (filt.length && mon && statsCard && statsRow) {
-    const total   = filt.reduce((s,e)=>s+(e.spent||e.cashTotal||0)+(e.cardTotal||0),0);
+    const total   = filt.reduce((s,e)=>s+entryTotalSpent(e),0);
     const avg     = Math.round(total / filt.length);
     const mktMap  = {};
-    filt.forEach(e=>{ mktMap[e.market]=(mktMap[e.market]||0)+(e.spent||e.cashTotal||0)+(e.cardTotal||0); });
+    filt.forEach(e=>{ mktMap[e.market]=(mktMap[e.market]||0)+entryTotalSpent(e); });
     const topMkt  = Object.entries(mktMap).sort((a,b)=>b[1]-a[1])[0];
     statsCard.style.display = "";
     statsRow.innerHTML = `
@@ -2040,7 +2247,7 @@ function renderHistory() {
 
   cont.innerHTML = Object.keys(grps).sort((a,b)=>b.localeCompare(a)).map(day=>{
     const es = grps[day];
-    const dt = es.reduce((s,e)=>s+(e.spent||e.cashTotal||0)+(e.cardTotal||0),0);
+    const dt = es.reduce((s,e)=>s+entryTotalSpent(e),0);
     return `<div class="hist-day">
       <div class="hist-day-hdr"><span>📅 ${fmtD(day)}</span><span>${fmt(dt)} сўм</span></div>
       ${es.map((e,ei)=>{
@@ -2049,25 +2256,32 @@ function renderHistory() {
         if (realIdx < 0) return "";
         const cashItemsArr = e.cashItems||[];
         const cardItemsArr = e.cardItems||[];
+        const extraArr = e.extraExpenses||[];
         const totalItems = cashItemsArr.length + cardItemsArr.length;
         const cashHtml = cashItemsArr.map(i=>`
           <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:0.5px solid var(--border);font-size:.78rem;">
-            <span style="color:var(--text)">💰 ${esc(i.name)}${i.kg?` ${i.kg}кг`:""}${i.unitPrice?` (${fmt(i.unitPrice)})`:""}</span>
+            <span style="color:var(--text)">💰 ${esc(i.name)}${i.kg?` ${esc(formatQty(i))}`:""}${i.unitPrice?` (${fmt(i.unitPrice)})`:""}</span>
             <span style="color:var(--orange);font-weight:600">${fmt(i.totalPrice)} сўм</span>
           </div>`).join("");
         const cardHtml = cardItemsArr.map(i=>`
           <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:0.5px solid var(--border);font-size:.78rem;">
-            <span style="color:var(--text)">💳 ${esc(i.name)}${i.kg?` ${i.kg}кг`:""}${i.unitPrice?` (${fmt(i.unitPrice)})`:""}</span>
+            <span style="color:var(--text)">💳 ${esc(i.name)}${i.kg?` ${esc(formatQty(i))}`:""}${i.unitPrice?` (${fmt(i.unitPrice)})`:""}</span>
             <span style="color:var(--purple);font-weight:600">${fmt(i.totalPrice)} сўм</span>
+          </div>`).join("");
+        const extraHtml = extraArr.map(x=>`
+          <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:0.5px solid var(--border);font-size:.78rem;">
+            <span style="color:var(--text)">🚚 ${esc(x.label)}</span>
+            <span style="color:var(--orange);font-weight:600">${fmt(x.amount)} сўм</span>
           </div>`).join("");
         const cashBal  = e.cashBalance ?? e.kassa ?? 0;
         const cardBal  = e.cardBalance ?? 0;
         const cashSpent = e.spent ?? e.cashTotal ?? 0;
         const cardSpent = e.cardTotal ?? 0;
+        const extraSpent = e.extraTotal ?? 0;
         const cashLeft  = e.balance ?? e.remain ?? 0;
         const cardLeft  = cardBal - cardSpent;
         const totalBal  = cashBal + cardBal;
-        const totalSpent = cashSpent + cardSpent;
+        const totalSpent = cashSpent + cardSpent + extraSpent;
         const totalLeft = totalBal - totalSpent;
         return `<div class="hist-entry" data-idx="${realIdx}">
           <div class="hist-top">
@@ -2102,6 +2316,10 @@ function renderHistory() {
             </div>`:`<div></div>`}
           </div>
 
+          ${extraSpent>0?`<div style="background:var(--orange-bg);border-radius:8px;padding:5px 10px;font-size:.74rem;display:flex;justify-content:space-between;margin-bottom:4px">
+            <span style="color:var(--orange);font-weight:600">🚚 Қўшимча харажат</span>
+            <b style="color:var(--orange)">${fmt(extraSpent)} сўм</b>
+          </div>`:""}
           ${(cardBal>0 || cardSpent>0)?`<div style="background:var(--bg);border-radius:8px;padding:6px 10px;font-size:.76rem;display:flex;justify-content:space-between;margin-bottom:4px">
             <span style="color:var(--text2)">📊 Умумий касса: <b style="color:var(--text)">${fmt(totalBal)} сўм</b></span>
             <span style="color:var(--text2)">Жами қолди: <b style="color:var(--green)">${fmt(totalLeft)} сўм</b></span>
@@ -2109,12 +2327,13 @@ function renderHistory() {
 
           ${e.note?`<div class="hist-note">📝 ${esc(e.note)}</div>`:""}
           <div style="display:flex;gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap">
-            ${totalItems?`<button onclick="toggleHistItems('${entryId}')" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--blue-bg);color:var(--blue);font-family:inherit" id="btn-${entryId}">📋 ${totalItems} та товар</button>`:""}
+            ${(totalItems || extraArr.length)?`<button onclick="toggleHistItems('${entryId}')" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--blue-bg);color:var(--blue);font-family:inherit" id="btn-${entryId}">📋 ${totalItems} та товар${extraArr.length?' + '+extraArr.length+' хараж.':''}</button>`:""}
+            <button onclick="repeatHistEntry(${realIdx})" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--purple-bg);color:var(--purple);font-family:inherit">🔁 Такрорлаш</button>
             <button onclick="resendEntryTGByIndex(${realIdx})" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--bg);color:var(--text2);font-family:inherit">✈️ TG</button>
             <button onclick="editHistMarketByIndex(${realIdx})" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--orange-bg);color:var(--orange);font-family:inherit">✏️ Точка</button>
             <button onclick="editHistEntry(${realIdx})" style="padding:4px 11px;border-radius:99px;border:none;font-size:.72rem;font-weight:600;cursor:pointer;background:var(--green-bg);color:var(--green);font-family:inherit">✏️ Таҳрир</button>
           </div>
-          ${totalItems?`<div id="${entryId}" style="display:none;margin-top:6px;border-radius:var(--radius-xs);background:var(--bg);padding:6px 10px">${cashHtml}${cardHtml}</div>`:""}
+          ${(totalItems || extraArr.length)?`<div id="${entryId}" style="display:none;margin-top:6px;border-radius:var(--radius-xs);background:var(--bg);padding:6px 10px">${cashHtml}${cardHtml}${extraHtml}</div>`:""}
         </div>`;
       }).join("")}
     </div>`;
@@ -2208,12 +2427,14 @@ function editHistEntry(idx) {
   let existing = document.getElementById("editHistModal");
   if (existing) existing.remove();
 
+  const unitOpts = (cur) => UNIT_CHOICES.map(u => `<option value="${u}" ${u===cur?"selected":""}>${u}</option>`).join("");
   const cashRows = (e.cashItems || []).map((item, i) => `
     <div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin-bottom:6px" id="cash-item-${i}">
       <div style="font-size:.72rem;color:var(--text2);margin-bottom:4px">💰 Нақд товар ${i+1}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <input class="field" style="flex:2;min-width:100px" placeholder="Товар номи" id="c-name-${i}" value="${esc(item.name||'')}"/>
-        <input class="field" style="flex:1;min-width:70px" type="number" step="any" placeholder="кг" id="c-kg-${i}" value="${item.kg||''}"/>
+        <input class="field" style="flex:1;min-width:65px" type="number" step="any" placeholder="Миқдор" id="c-kg-${i}" value="${item.kg||''}"/>
+        <select class="field" style="flex:0.9;min-width:68px" id="c-unit-${i}">${unitOpts(itemUnit(item))}</select>
         <input class="field" style="flex:1;min-width:80px" type="number" placeholder="Нарх" id="c-price-${i}" value="${item.unitPrice||''}"/>
         <input class="field" style="flex:1;min-width:80px" type="number" placeholder="Жами" id="c-total-${i}" value="${item.totalPrice||''}"/>
       </div>
@@ -2224,7 +2445,8 @@ function editHistEntry(idx) {
       <div style="font-size:.72rem;color:var(--text2);margin-bottom:4px">💳 Карта товар ${i+1}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <input class="field" style="flex:2;min-width:100px" placeholder="Товар номи" id="d-name-${i}" value="${esc(item.name||'')}"/>
-        <input class="field" style="flex:1;min-width:70px" type="number" step="any" placeholder="кг" id="d-kg-${i}" value="${item.kg||''}"/>
+        <input class="field" style="flex:1;min-width:65px" type="number" step="any" placeholder="Миқдор" id="d-kg-${i}" value="${item.kg||''}"/>
+        <select class="field" style="flex:0.9;min-width:68px" id="d-unit-${i}">${unitOpts(itemUnit(item))}</select>
         <input class="field" style="flex:1;min-width:80px" type="number" placeholder="Нарх" id="d-price-${i}" value="${item.unitPrice||''}"/>
         <input class="field" style="flex:1;min-width:80px" type="number" placeholder="Жами" id="d-total-${i}" value="${item.totalPrice||''}"/>
       </div>
@@ -2283,10 +2505,12 @@ function saveHistEntry(idx) {
   (e.cashItems || []).forEach((item, i) => {
     const nameEl  = document.getElementById(`c-name-${i}`);
     const kgEl    = document.getElementById(`c-kg-${i}`);
+    const unitEl  = document.getElementById(`c-unit-${i}`);
     const priceEl = document.getElementById(`c-price-${i}`);
     const totalEl = document.getElementById(`c-total-${i}`);
     if (nameEl && nameEl.value.trim()) item.name = nameEl.value.trim();
     if (kgEl)    item.kg         = kgEl.value ? +kgEl.value : "";
+    if (unitEl && item.kg) item.unit = normalizeUnit(unitEl.value);
     if (priceEl) item.unitPrice  = +priceEl.value || 0;
     if (totalEl && +totalEl.value > 0) item.totalPrice = +totalEl.value;
   });
@@ -2295,10 +2519,12 @@ function saveHistEntry(idx) {
   (e.cardItems || []).forEach((item, i) => {
     const nameEl  = document.getElementById(`d-name-${i}`);
     const kgEl    = document.getElementById(`d-kg-${i}`);
+    const unitEl  = document.getElementById(`d-unit-${i}`);
     const priceEl = document.getElementById(`d-price-${i}`);
     const totalEl = document.getElementById(`d-total-${i}`);
     if (nameEl && nameEl.value.trim()) item.name = nameEl.value.trim();
     if (kgEl)    item.kg         = kgEl.value ? +kgEl.value : "";
+    if (unitEl && item.kg) item.unit = normalizeUnit(unitEl.value);
     if (priceEl) item.unitPrice  = +priceEl.value || 0;
     if (totalEl && +totalEl.value > 0) item.totalPrice = +totalEl.value;
   });
@@ -2307,7 +2533,7 @@ function saveHistEntry(idx) {
   e.cashTotal = (e.cashItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
   e.cardTotal = (e.cardItems||[]).reduce((s,i)=>s+(i.totalPrice||0),0);
   e.spent     = e.cashTotal;
-  e.balance   = (e.cashBalance ?? e.kassa ?? 0) - e.cashTotal;
+  e.balance   = (e.cashBalance ?? e.kassa ?? 0) - e.cashTotal - (e.extraTotal || 0);
 
   h[idx] = e;
   // Firebase ga yuborish (fbKey localStorage ga saqlanishi uchun oldin)
@@ -2327,8 +2553,9 @@ function buildEntryReport(e) {
   const cardBalance = e.cardBalance||0;
   const cashTotal    = e.cashTotal||e.spent||0;
   const cardTotal    = e.cardTotal||0;
+  const extraTotal   = e.extraTotal||0;
   const totalBalance = cashBalance + cardBalance;
-  const totalSpent   = cashTotal + cardTotal;
+  const totalSpent   = cashTotal + cardTotal + extraTotal;
   const totalRemain  = e.balance!=null ? (e.balance + (cardBalance - cardTotal)) : (totalBalance - totalSpent);
 
   let r = `Расход · ${fmtD(e.date)}\n`;
@@ -2337,8 +2564,14 @@ function buildEntryReport(e) {
   r += `\n`;
 
   const allItems = [...(e.cashItems||[]), ...(e.cardItems||[])].sort((a,b) => (a.seq||0) - (b.seq||0));
-  allItems.forEach(i=>{ r+=`• ${i.name}`; if(i.kg) r+=` ${i.kg}кг`; if(i.unitPrice) r+=` (${fmt(i.unitPrice)})`; r+=` — ${fmt(i.totalPrice)} сўм\n`; });
+  allItems.forEach(i=>{ r+=`• ${i.name}`; if(i.kg) r+=` ${formatQty(i)}`; if(i.unitPrice) r+=` (${fmt(i.unitPrice)})`; r+=` — ${fmt(i.totalPrice)} сўм\n`; });
   r += `\n`;
+
+  if ((e.extraExpenses||[]).length) {
+    r += `🚚 Қўшимча харажатлар:\n`;
+    e.extraExpenses.forEach(x => { r += `• ${x.label} — ${fmt(x.amount)} сўм\n`; });
+    r += `\n`;
+  }
 
   if (e.note) r += `📝 Изоҳ: ${e.note}\n\n`;
   r += `💰 Умумий: ${fmt(totalSpent)} сўм\n`;
@@ -2400,7 +2633,7 @@ function updateCharts() {
   const cb = isDark ? "#1c1f26" : "#ffffff";
 
   const byDay = {};
-  hist.forEach(e=>{ byDay[e.date]=(byDay[e.date]||0)+(e.spent||e.cashTotal||0)+(e.cardTotal||0); });
+  hist.forEach(e=>{ byDay[e.date]=(byDay[e.date]||0)+entryTotalSpent(e); });
   const days = Object.keys(byDay).sort();
 
   if (barInst) barInst.destroy();
@@ -2418,7 +2651,7 @@ function updateCharts() {
   const byMkt = {};
   hist.forEach(e=>{
     const m = e.market || "Бошқа";
-    byMkt[m]=(byMkt[m]||0)+(e.spent||e.cashTotal||0)+(e.cardTotal||0);
+    byMkt[m]=(byMkt[m]||0)+entryTotalSpent(e);
   });
   const mkts = Object.keys(byMkt);
   if (pieInst) { pieInst.destroy(); pieInst = null; }
@@ -2501,7 +2734,7 @@ function renderTemplates() {
   }
   cont.innerHTML = templates.map((t, i) => `
     <div class="template-item" onclick="useTemplateByIndex(${i})">
-      <span class="tmpl-name">${esc(t.name)}${t.kg ? ` ${t.kg}кг` : ""}</span>
+      <span class="tmpl-name">${esc(t.name)}${t.kg ? ` ${esc(formatQty(t))}` : ""}</span>
       <span class="tmpl-price">${fmt(t.totalPrice)} сўм</span>
       <button class="row-btn" onclick="event.stopPropagation();deleteTemplate(${i})" style="margin-left:6px">✕</button>
     </div>`).join("");
@@ -2596,7 +2829,7 @@ function renderTopExpenses() {
   const itemMap = {}, mktMap = {};
   h.forEach(entry => {
     const m = entry.market || "Бошқа";
-    mktMap[m] = (mktMap[m] || 0) + (entry.spent || entry.cashTotal || 0) + (entry.cardTotal || 0);
+    mktMap[m] = (mktMap[m] || 0) + entryTotalSpent(entry);
     const allItems = [...(entry.cashItems||[]), ...(entry.cardItems||[])];
     allItems.forEach(it => {
       if (!it || !it.name) return;
@@ -2679,7 +2912,7 @@ function renderReportContent(scope) {
     ? h.filter(e => (e.date || "").startsWith(targetMonth))
     : h;
 
-  const totalSpent = filtered.reduce((s, e) => s + (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0), 0);
+  const totalSpent = filtered.reduce((s, e) => s + entryTotalSpent(e), 0);
   const totalDebts = debts.reduce((s, d) => s + (d.totalPrice || 0), 0);
   const count = filtered.length;
   const periodLabel = scope === "month" ? targetMonth + " ойи" : "Барча давр";
@@ -2723,7 +2956,7 @@ function renderReportContent(scope) {
       </thead>
       <tbody>`;
     filtered.forEach(e => {
-      const sp = (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0);
+      const sp = entryTotalSpent(e);
       html += `
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:6px;white-space:nowrap">${e.date}</td>
@@ -2750,14 +2983,15 @@ function triggerPrintReport() {
     ? h.filter(e => (e.date || "").startsWith(targetMonth))
     : h;
 
-  const totalSpent = filtered.reduce((s, e) => s + (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0), 0);
+  const totalSpent = filtered.reduce((s, e) => s + entryTotalSpent(e), 0);
   const totalDebts = debts.reduce((s, d) => s + (d.totalPrice || 0), 0);
   const periodLabel = currentReportScope === "month" ? targetMonth + " ойи" : "Барча давр";
 
   const rowsHtml = filtered.map((e, idx) => {
-    const sp = (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0);
+    const sp = entryTotalSpent(e);
     const items = [...(e.cashItems||[]), ...(e.cardItems||[])]
-      .map(i => `${esc(i.name)}${i.kg ? " ("+esc(i.kg)+"кг)" : ""} - ${fmt(i.totalPrice)} сўм`)
+      .map(i => `${esc(i.name)}${i.kg ? " ("+esc(formatQty(i))+")" : ""} - ${fmt(i.totalPrice)} сўм`)
+      .concat((e.extraExpenses||[]).map(x => `🚚 ${esc(x.label)} - ${fmt(x.amount)} сўм`))
       .join(", ");
     return `
       <tr>
@@ -2775,7 +3009,7 @@ function triggerPrintReport() {
       <td style="border:1px solid #ddd;padding:6px;text-align:center">${idx+1}</td>
       <td style="border:1px solid #ddd;padding:6px">${esc(d.date)}</td>
       <td style="border:1px solid #ddd;padding:6px;font-weight:bold">${esc(d.who||"—")}</td>
-      <td style="border:1px solid #ddd;padding:6px">${esc(d.name)} ${d.kg ? "("+esc(d.kg)+"кг)" : ""}</td>
+      <td style="border:1px solid #ddd;padding:6px">${esc(d.name)} ${d.kg ? "("+esc(formatQty(d))+")" : ""}</td>
       <td style="border:1px solid #ddd;padding:6px;text-align:right;font-weight:bold;color:#c00">${fmt(d.totalPrice)} сўм</td>
     </tr>
   `).join("");
@@ -2892,17 +3126,18 @@ function exportCSV(scope = "month") {
   csv += `ХАРАЖАТ ТАРИХИ (${scope === 'month' ? targetMonth : 'Барча давр'})\n`;
   csv += "Сана,Вақт,Точка,Касса,Харажат,Қолдиқ,Товарлар,Изоҳ\n";
   filtered.forEach(e => {
-    const cashItemsStr = (e.cashItems || []).map(i => i.name + (i.kg ? " " + i.kg + "кг" : "") + " - " + i.totalPrice + " сўм").join(" | ");
-    const cardItemsStr = (e.cardItems || []).map(i => i.name + (i.kg ? " " + i.kg + "кг" : "") + " - " + i.totalPrice + " сўм").join(" | ");
-    const allItems = [cashItemsStr, cardItemsStr].filter(Boolean).join(" | ");
-    const spent = (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0);
+    const cashItemsStr = (e.cashItems || []).map(i => i.name + (i.kg ? " " + formatQty(i) : "") + " - " + i.totalPrice + " сўм").join(" | ");
+    const cardItemsStr = (e.cardItems || []).map(i => i.name + (i.kg ? " " + formatQty(i) : "") + " - " + i.totalPrice + " сўм").join(" | ");
+    const extraStr = (e.extraExpenses || []).map(x => x.label + " - " + x.amount + " сўм").join(" | ");
+    const allItems = [cashItemsStr, cardItemsStr, extraStr].filter(Boolean).join(" | ");
+    const spent = entryTotalSpent(e);
     csv += [cell(e.date), cell(e.time), cell(e.market), e.cashBalance || 0, spent, e.balance || 0, cell(allItems), cell(e.note)].join(",") + "\n";
   });
 
   csv += "\nҚАРЗЛАР\n";
   csv += "Сана,Ким,Точка,Товар,Миқдор,Нарх,Жами (сўм)\n";
   debts.forEach(d => {
-    csv += [cell(d.date), cell(d.who), cell(d.market), cell(d.name), d.kg || "", d.unitPrice || "", d.totalPrice || 0].join(",") + "\n";
+    csv += [cell(d.date), cell(d.who), cell(d.market), cell(d.name), d.kg ? formatQty(d) : "", d.unitPrice || "", d.totalPrice || 0].join(",") + "\n";
   });
 
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -2924,15 +3159,19 @@ function exportCSV(scope = "month") {
 /* Барча маълумотларни JSON га экспорт */
 function exportJSON() {
   const data = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    history:   safeGetJSON("bz_history",   []),
-    debts:     safeGetJSON("bz_debts",     []),
-    templates: safeGetJSON("bz_templates", []),
-    cashBalance: getCashBalance(),
-    cardBalance: getCardBalance(),
-    tgToken:   localStorage.getItem("bz_tg_token") || "",
-    tgChat:    localStorage.getItem("bz_tg_chat")  || "",
+    history:      safeGetJSON("bz_history",       []),
+    debts:        safeGetJSON("bz_debts",         []),
+    templates:    safeGetJSON("bz_templates",     []),
+    orders:       safeGetJSON("bz_orders",        []),
+    cashIn:       safeGetJSON("bz_cash_in",       []),
+    suppliers:    safeGetJSON("bz_suppliers",     []),
+    debtPayments: safeGetJSON("bz_debt_payments", []),
+    cashBalance:  getCashBalance(),
+    cardBalance:  getCardBalance(),
+    tgToken:      localStorage.getItem("bz_tg_token") || "",
+    tgChat:       localStorage.getItem("bz_tg_chat")  || "",
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url  = URL.createObjectURL(blob);
@@ -2957,9 +3196,13 @@ function importJSON() {
         if (!data.version) throw new Error("Нотўғри файл формати");
 
         const existing = {
-          history:   safeGetJSON("bz_history",   []),
-          debts:     safeGetJSON("bz_debts",     []),
-          templates: safeGetJSON("bz_templates", []),
+          history:      safeGetJSON("bz_history",       []),
+          debts:        safeGetJSON("bz_debts",         []),
+          templates:    safeGetJSON("bz_templates",     []),
+          orders:       safeGetJSON("bz_orders",        []),
+          cashIn:       safeGetJSON("bz_cash_in",       []),
+          suppliers:    safeGetJSON("bz_suppliers",     []),
+          debtPayments: safeGetJSON("bz_debt_payments", []),
         };
 
         // Тарихни бирлаштириш (дубликатсиз)
@@ -2990,14 +3233,45 @@ function importJSON() {
           if (!mergedTmpl.find(x => x.name === t.name)) mergedTmpl.push(t);
         });
 
+        // Заказлар, киримлар, сотувчилар, тўловларни бирлаштириш
+        const mergedOrders = [...existing.orders];
+        (data.orders || []).forEach(o => {
+          if (o && !mergedOrders.find(x => x.id === o.id)) mergedOrders.push(o);
+        });
+        const mergedCashIn = [...existing.cashIn];
+        const addedCashIn = [];
+        (data.cashIn || []).forEach(c => {
+          if (c && !mergedCashIn.find(x => x.id === c.id)) { mergedCashIn.push(c); addedCashIn.push(c); }
+        });
+        sortHistoryDesc(mergedCashIn);
+        const mergedSups = [...existing.suppliers];
+        const addedSups = [];
+        (data.suppliers || []).forEach(s => {
+          if (s && !mergedSups.find(x => x.id === s.id)) { mergedSups.push(s); addedSups.push(s); }
+        });
+        const mergedPays = [...existing.debtPayments];
+        const addedPays = [];
+        (data.debtPayments || []).forEach(p => {
+          if (p && !mergedPays.find(x => x.id === p.id)) { mergedPays.push(p); addedPays.push(p); }
+        });
+        sortHistoryDesc(mergedPays);
+
         // Firebase га янги ёзувларни сақлаш (fbKey localStorage га тушиши учун олдин)
         if (typeof bzSaveHistoryEntry === "function") addedHistory.forEach(entry => bzSaveHistoryEntry(entry));
         if (typeof bzSaveDebt === "function") addedDebts.forEach(debt => bzSaveDebt(debt));
         if (mergedTmpl.length > existing.templates.length && typeof bzSaveTemplates === "function") bzSaveTemplates(mergedTmpl);
+        if (mergedOrders.length > existing.orders.length && typeof bzSaveOrders === "function") bzSaveOrders(mergedOrders);
+        if (typeof bzSaveCashInEntry === "function") addedCashIn.forEach(c => bzSaveCashInEntry(c));
+        if (typeof bzSaveSupplier === "function") addedSups.forEach(s => bzSaveSupplier(s));
+        if (typeof bzSaveDebtPayment === "function") addedPays.forEach(p => bzSaveDebtPayment(p));
 
-        localStorage.setItem("bz_history",   JSON.stringify(mergedHistory));
-        localStorage.setItem("bz_debts",     JSON.stringify(mergedDebts));
-        localStorage.setItem("bz_templates", JSON.stringify(mergedTmpl));
+        localStorage.setItem("bz_history",       JSON.stringify(mergedHistory));
+        localStorage.setItem("bz_debts",         JSON.stringify(mergedDebts));
+        localStorage.setItem("bz_templates",     JSON.stringify(mergedTmpl));
+        localStorage.setItem("bz_orders",        JSON.stringify(mergedOrders));
+        localStorage.setItem("bz_cash_in",       JSON.stringify(mergedCashIn));
+        localStorage.setItem("bz_suppliers",     JSON.stringify(mergedSups));
+        localStorage.setItem("bz_debt_payments", JSON.stringify(mergedPays));
         if (data.cashBalance != null) setCashBalance(data.cashBalance);
         if (data.cardBalance != null) setCardBalance(data.cardBalance);
         if (data.tgToken) localStorage.setItem("bz_tg_token", data.tgToken);
@@ -3008,7 +3282,7 @@ function importJSON() {
         const cardIncEl = document.getElementById("cardIncome");
         if (cardIncEl) cardIncEl.value = fmt(getCardBalance()) + " сўм";
 
-        renderTemplates(); loadAllDebts(); renderAllDebts(); updateStats();
+        renderTemplates(); renderOrders(); renderSupplierQuickChips(); loadAllDebts(); renderAllDebts(); updateStats();
         updateTgPill(); renderHistory(); updateDashboard();
         showToast(`✅ Тикланди! Тарих: +${mergedHistory.length - existing.history.length} та, Қарз: +${mergedDebts.length - existing.debts.length} та`);
       } catch(err) {
@@ -3111,7 +3385,7 @@ function renderMonthCompare() {
   h.forEach(entry => {
     const ym = (entry.date || "").slice(0, 7); // "2025-05"
     if (!ym) return;
-    monthMap[ym] = (monthMap[ym] || 0) + (entry.cashTotal || entry.spent || 0) + (entry.cardTotal || 0);
+    monthMap[ym] = (monthMap[ym] || 0) + entryTotalSpent(entry);
   });
 
   const months = Object.keys(monthMap).sort();
@@ -3184,15 +3458,23 @@ function showReceipt() {
   const d = lastReceiptData;
   const cashLines = (d.cashItems || []).map((it, i) =>
     `<tr>
-      <td>${i+1}. ${esc(it.name)}${it.kg ? " " + it.kg + "кг" : ""}</td>
-      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
+      <td>${i+1}. ${esc(it.name)}${it.kg ? " " + esc(formatQty(it)) : ""}</td>
+      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + esc(formatQty(it)) + " = " : ""}${fmt(it.totalPrice)} сўм</td>
     </tr>`).join("");
 
   const cardLines = (d.cardItems || []).map((it, i) =>
     `<tr style="color:var(--purple)">
-      <td>💳 ${i+1}. ${esc(it.name)}${it.kg ? " " + it.kg + "кг" : ""}</td>
-      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + it.kg + "кг = " : ""}${fmt(it.totalPrice)} сўм</td>
+      <td>💳 ${i+1}. ${esc(it.name)}${it.kg ? " " + esc(formatQty(it)) : ""}</td>
+      <td style="text-align:right;white-space:nowrap">${(it.unitPrice && it.kg) ? fmt(it.unitPrice) + " × " + esc(formatQty(it)) + " = " : ""}${fmt(it.totalPrice)} сўм</td>
     </tr>`).join("");
+
+  const extraLines = (d.extraExpenses || []).map((x, i) =>
+    `<tr>
+      <td>🚚 ${i+1}. ${esc(x.label)}</td>
+      <td style="text-align:right;white-space:nowrap">${fmt(x.amount)} сўм</td>
+    </tr>`).join("");
+
+  const extraTot = d.extraTotal || (d.extraExpenses || []).reduce((s,x)=>s+(x.amount||0),0);
 
   document.getElementById("receiptContent").innerHTML = `
     <div class="receipt-header">
@@ -3203,12 +3485,14 @@ function showReceipt() {
     <div class="receipt-divider">────────────────────</div>
     ${cashLines ? `<div style="font-size:.7rem;color:var(--text2);margin-bottom:3px;font-weight:600">💰 НАҚД</div><table class="receipt-table">${cashLines}</table>` : ""}
     ${cardLines ? `<div style="font-size:.7rem;color:var(--purple);margin:5px 0 3px;font-weight:600">💳 КАРТА</div><table class="receipt-table">${cardLines}</table>` : ""}
+    ${extraLines ? `<div style="font-size:.7rem;color:var(--orange);margin:5px 0 3px;font-weight:600">🚚 ҚЎШИМЧА ХАРАЖАТЛАР</div><table class="receipt-table">${extraLines}</table>` : ""}
     <div class="receipt-divider">────────────────────</div>
     <div class="receipt-row"><span>Нақд касса:</span><span>${fmt(d.cashBalance)} сўм</span></div>
     ${d.cardBalance ? `<div class="receipt-row" style="color:var(--purple)"><span>Карта:</span><span>${fmt(d.cardBalance)} сўм</span></div>` : ""}
     ${d.cashTotal ? `<div class="receipt-row"><span>Нақд харажат:</span><span>${fmt(d.cashTotal)} сўм</span></div>` : ""}
     ${d.cardTotal ? `<div class="receipt-row" style="color:var(--purple)"><span>Карта харажат:</span><span>${fmt(d.cardTotal)} сўм</span></div>` : ""}
-    <div class="receipt-row total-row"><span>Жами харажат:</span><span>${fmt((d.cashTotal||0)+(d.cardTotal||0))} сўм</span></div>
+    ${extraTot ? `<div class="receipt-row" style="color:var(--orange)"><span>Қўшимча харажат:</span><span>${fmt(extraTot)} сўм</span></div>` : ""}
+    <div class="receipt-row total-row"><span>Жами харажат:</span><span>${fmt((d.cashTotal||0)+(d.cardTotal||0)+extraTot)} сўм</span></div>
     <div class="receipt-row remain-row"><span>Нақд қолдиқ:</span><span>${fmt(d.balance)} сўм</span></div>
     ${d.note ? `<div class="receipt-note">📝 ${esc(d.note)}</div>` : ""}
     <div class="receipt-footer">Rahmat! 🙏</div>`;
@@ -3225,19 +3509,24 @@ async function shareReceipt() {
   if (!lastReceiptData) return;
   const d = lastReceiptData;
   const cashLines = (d.cashItems || []).map((it, i) =>
-    `${i+1}. ${it.name}${it.kg ? " " + it.kg + "кг" : ""}${it.unitPrice ? " (" + fmt(it.unitPrice) + ")" : ""} — ${fmt(it.totalPrice)} сўм`).join("\n");
+    `${i+1}. ${it.name}${it.kg ? " " + formatQty(it) : ""}${it.unitPrice ? " (" + fmt(it.unitPrice) + ")" : ""} — ${fmt(it.totalPrice)} сўм`).join("\n");
   const cardLines = (d.cardItems || []).map((it, i) =>
-    `💳${i+1}. ${it.name}${it.kg ? " " + it.kg + "кг" : ""}${it.unitPrice ? " (" + fmt(it.unitPrice) + ")" : ""} — ${fmt(it.totalPrice)} сўм`).join("\n");
+    `💳${i+1}. ${it.name}${it.kg ? " " + formatQty(it) : ""}${it.unitPrice ? " (" + fmt(it.unitPrice) + ")" : ""} — ${fmt(it.totalPrice)} сўм`).join("\n");
+  const extraLines = (d.extraExpenses || []).map((x, i) =>
+    `🚚${i+1}. ${x.label} — ${fmt(x.amount)} сўм`).join("\n");
+  const extraTot = d.extraTotal || (d.extraExpenses || []).reduce((s,x)=>s+(x.amount||0),0);
 
   let text = `🧾 ЧЕК — BOZORLIK\n📍 ${d.market} · ${fmtD(d.date)} ${d.time||""}\n${"─".repeat(24)}\n`;
   if (cashLines) text += `💰 НАҚД:\n${cashLines}\n`;
   if (cardLines) text += `\n💳 КАРТА:\n${cardLines}\n`;
+  if (extraLines) text += `\n🚚 ҚЎШИМЧА ХАРАЖАТЛАР:\n${extraLines}\n`;
   text += `${"─".repeat(24)}\n`;
   text += `💵 Нақд касса: ${fmt(d.cashBalance)} сўм\n`;
   if (d.cardBalance) text += `💳 Карта: ${fmt(d.cardBalance)} сўм\n`;
   if (d.cashTotal) text += `💰 Нақд харажат: ${fmt(d.cashTotal)} сўм\n`;
   if (d.cardTotal) text += `💳 Карта харажат: ${fmt(d.cardTotal)} сўм\n`;
-  text += `🛒 Жами: ${fmt((d.cashTotal||0)+(d.cardTotal||0))} сўм\n`;
+  if (extraTot) text += `🚚 Қўшимча харажат: ${fmt(extraTot)} сўм\n`;
+  text += `🛒 Жами: ${fmt((d.cashTotal||0)+(d.cardTotal||0)+extraTot)} сўм\n`;
   text += `✅ Нақд қолдиқ: ${fmt(d.balance)} сўм`;
   if (d.note) text += `\n📝 ${d.note}`;
 
@@ -3271,7 +3560,7 @@ function updateDashboard() {
   const targetDate = getPurchaseDate();
   const isToday    = targetDate === today();
   const daySpent   = h.filter(e => e.date === targetDate)
-                      .reduce((s, e) => s + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0), 0);
+                      .reduce((s, e) => s + entryTotalSpent(e), 0);
 
   // Охирги бозор
   // Eng so'nggi yozuvni date+time bo'yicha topamiz
@@ -3381,7 +3670,15 @@ function bzNormalizeSpokenText(t) {
     [/йигирма килограмм|yigirma kg/gi, "20кг"],
     [/бир килограмм|бир кило|bir kg|bir kilo/gi, "1кг"],
     [/ярим килограмм|ярим кило|yarim kilo/gi, "0.5кг"],
-    [/килограмм|кило|kilogramm|kilo/gi, "кг"]
+    [/килограмм|кило|kilogramm|kilo/gi, "кг"],
+    [/литр|litr/gi, "л"],
+    [/қоп|коп|qop|kop/gi, "қоп"],
+    [/ящик|yashik/gi, "ящик"],
+    [/дона|dona/gi, "дона"],
+    [/пачка|pachka/gi, "пачка"],
+    [/блок|blok/gi, "блок"],
+    [/банка|banka/gi, "банка"],
+    [/боғ|bog'|bogʻ|bog/gi, "боғ"]
   ];
   pairs.forEach(([rgx, repl]) => { s = s.replace(rgx, repl); });
   s = s.replace(/(\d)\s+(\d{3})(?!\d)/g, "$1$2");
@@ -3623,7 +3920,7 @@ async function bzProcessAiAgent(query) {
   // 3. SAVOL: Bugungi holat va xulosalar
   if (/bugun|бугун|holat|ҳисобот|hisobot|qoldiq|қолдиқ|kassa|касса|balans|баланс/i.test(q)) {
     const todayHist = hist.filter(e => e.date === t);
-    const todaySpend = todayHist.reduce((s,e) => s + (e.cashTotal ?? e.spent ?? 0) + (e.cardTotal || 0), 0);
+    const todaySpend = todayHist.reduce((s,e) => s + entryTotalSpent(e), 0);
     const cartCash = cashItems.reduce((s,i)=>s+i.totalPrice,0);
     const totalRem = cashBal - cartCash;
 
@@ -3666,7 +3963,7 @@ async function bzProcessAiAgent(query) {
     const mktMap = {};
     hist.forEach(e => {
       const m = e.market || "Boshqa";
-      mktMap[m] = (mktMap[m] || 0) + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0);
+      mktMap[m] = (mktMap[m] || 0) + entryTotalSpent(e);
     });
     const sorted = Object.entries(mktMap).sort((a,b)=>b[1]-a[1]);
     const top = sorted[0];
@@ -3848,12 +4145,12 @@ function buildReport(days, label) {
   const period = h.filter(e => (e.date || "") >= cutStr);
   if (!period.length) return null;
 
-  const total   = period.reduce((s, e) => s + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0), 0);
+  const total   = period.reduce((s, e) => s + entryTotalSpent(e), 0);
   const markets = {};
   const items   = {};
 
   period.forEach(e => {
-    markets[e.market] = (markets[e.market] || 0) + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0);
+    markets[e.market] = (markets[e.market] || 0) + entryTotalSpent(e);
     const allItems = [...(e.cashItems||[]), ...(e.cardItems||[])];
     allItems.forEach(it => {
       items[it.name] = (items[it.name] || 0) + it.totalPrice;
@@ -3899,10 +4196,10 @@ function buildReportData(days) {
   const cutStr = toLocalDateStr(cutoff);
   const period = h.filter(e => (e.date || "") >= cutStr);
   if (!period.length) return null;
-  const total = period.reduce((s, e) => s + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0), 0);
+  const total = period.reduce((s, e) => s + entryTotalSpent(e), 0);
   const markets = {}, items = {};
   period.forEach(e => {
-    markets[e.market] = (markets[e.market] || 0) + (e.cashTotal || e.spent || 0) + (e.cardTotal || 0);
+    markets[e.market] = (markets[e.market] || 0) + entryTotalSpent(e);
     [...(e.cashItems||[]), ...(e.cardItems||[])].forEach(it => { items[it.name] = (items[it.name] || 0) + it.totalPrice; });
   });
   const topMarket = Object.entries(markets).sort((a,b) => b[1]-a[1])[0];
@@ -4252,6 +4549,645 @@ document.addEventListener("keydown", e => {
   }
 });
 
+/* ══════════════════════════════════════════
+   📜 КАССА КИРИМ ТАРИХИ (CASH-IN JOURNAL)
+══════════════════════════════════════════ */
+function getCashInLog() {
+  return safeGetJSON("bz_cash_in", []);
+}
+function saveCashInLog(arr) {
+  sortHistoryDesc(arr);
+  localStorage.setItem("bz_cash_in", JSON.stringify(arr));
+}
+function addCashInRecord(amount, from = "", note = "", dateStr = "", balanceAfter = null) {
+  const now = new Date();
+  const rec = {
+    id: Date.now() + Math.random(),
+    amount: +amount || 0,
+    from: String(from || "").trim(),
+    note: String(note || "").trim(),
+    date: isValidDateStr(dateStr) ? dateStr : getPurchaseDate(),
+    time: now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+    balanceAfter: balanceAfter != null ? balanceAfter : getCashBalance()
+  };
+  if (typeof bzSaveCashInEntry === "function") bzSaveCashInEntry(rec);
+  const log = getCashInLog();
+  log.unshift(rec);
+  saveCashInLog(log);
+  return rec;
+}
+function openCashInModal() {
+  renderCashInModal();
+  const m = document.getElementById("cashInModal");
+  if (m) m.classList.add("open");
+}
+function closeCashInModal(e) {
+  if (!e || e.target === document.getElementById("cashInModal")) {
+    const m = document.getElementById("cashInModal");
+    if (m) m.classList.remove("open");
+  }
+}
+function renderCashInModal() {
+  const log = sortHistoryDesc([...getCashInLog()]);
+  const sum = log.reduce((s, r) => s + (+r.amount || 0), 0);
+  const sumEl = document.getElementById("cashInSummary");
+  if (sumEl) sumEl.innerHTML = `Жами кирим: <b>${fmt(sum)} сўм</b> &nbsp;·&nbsp; ${log.length} та ёзув`;
+  const listEl = document.getElementById("cashInList");
+  if (!listEl) return;
+  if (!log.length) {
+    listEl.innerHTML = `<div class="empty-state"><span class="empty-icon">💵</span>Ҳали кирим тарихи йўқ</div>`;
+    return;
+  }
+  listEl.innerHTML = log.map(r => `
+    <div class="cashin-row">
+      <div class="item-body">
+        <div class="item-name" style="color:var(--green)">+${fmt(r.amount)} сўм</div>
+        <div class="item-sub">📅 ${fmtD(r.date)} ${esc(r.time || "")}${r.from ? " · 👤 " + esc(r.from) : ""}${r.note ? " · " + esc(r.note) : ""}</div>
+      </div>
+      <button type="button" class="row-btn" onclick="deleteCashInEntry(${r.id})">✕</button>
+    </div>`).join("");
+}
+function deleteCashInEntry(id) {
+  const log = getCashInLog();
+  const idx = log.findIndex(r => r.id === id);
+  if (idx < 0) return;
+  const rec = log[idx];
+  if (!confirm(`+${fmt(rec.amount)} сўм кирим ўчирилсинми?\nКасса балансидан ҳам айирилади.`)) return;
+  log.splice(idx, 1);
+  saveCashInLog(log);
+  if (typeof bzDeleteCashInEntry === "function") bzDeleteCashInEntry(rec);
+  setCashBalance(getCashBalance() - (+rec.amount || 0));
+  updateStats();
+  renderCashInModal();
+  showToast("🗑️ Кирим ёзуви ўчирилди");
+}
+
+/* ══════════════════════════════════════════
+   📝 ЗАКАЗ / ХАРИД РЎЙХАТИ (ЧЕК-ЛИСТ)
+══════════════════════════════════════════ */
+function getOrders() {
+  return safeGetJSON("bz_orders", []);
+}
+function saveOrders(arr) {
+  localStorage.setItem("bz_orders", JSON.stringify(arr));
+  if (typeof bzSaveOrders === "function" && !window._bzSyncingOrders) bzSaveOrders(arr);
+}
+function toggleOrderCard() {
+  const body = document.getElementById("orderBody");
+  const chev = document.getElementById("orderChevron");
+  if (!body) return;
+  const collapsed = body.style.display !== "none";
+  body.style.display = collapsed ? "none" : "";
+  if (chev) chev.classList.toggle("collapsed", collapsed);
+  localStorage.setItem("bz_order_collapsed", collapsed ? "1" : "0");
+}
+function addOrderItem() {
+  const inp = document.getElementById("orderInp");
+  if (!inp) return;
+  const raw = inp.value.trim();
+  if (!raw) return;
+  const parts = raw.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return;
+  const orders = getOrders();
+  parts.forEach((txt, idx) => {
+    orders.push({
+      id: Date.now() + Math.random() + idx * 0.001,
+      text: txt,
+      done: false,
+      boughtPrice: null,
+      createdAt: getPurchaseDate()
+    });
+  });
+  saveOrders(orders);
+  inp.value = "";
+  renderOrders();
+  showToast(`📝 ${parts.length} та заказ қўшилди`);
+}
+function toggleOrderDone(id) {
+  const orders = getOrders();
+  const ord = orders.find(o => o.id === id);
+  if (!ord) return;
+  ord.done = !ord.done;
+  saveOrders(orders);
+  renderOrders();
+}
+function deleteOrderItem(id) {
+  const orders = getOrders().filter(o => o.id !== id);
+  saveOrders(orders);
+  if (_activeOrderId === id) _activeOrderId = null;
+  renderOrders();
+}
+function clearDoneOrders() {
+  const orders = getOrders().filter(o => !o.done);
+  saveOrders(orders);
+  renderOrders();
+  showToast("✓ Олинган заказлар тозаланди");
+}
+function clearAllOrders() {
+  if (!getOrders().length) return;
+  if (!confirm("Барча заказ рўйхати ўчирилсинми?")) return;
+  saveOrders([]);
+  _activeOrderId = null;
+  renderOrders();
+  showToast("🗑️ Заказ рўйхати тозаланди");
+}
+function buyOrderItem(id) {
+  const ord = getOrders().find(o => o.id === id);
+  if (!ord) return;
+  _activeOrderId = id;
+  const inp = document.getElementById("cashInp");
+  if (inp) {
+    inp.value = ord.text + " ";
+    inp.focus();
+    const len = inp.value.length;
+    try { inp.setSelectionRange(len, len); } catch (e) {}
+    try { inp.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
+  }
+  bzUpdatePriceCompare();
+  showToast("✏️ Нархини киритиб + босинг");
+}
+function renderOrders() {
+  const orders = getOrders();
+  const listEl = document.getElementById("orderList");
+  const cntEl = document.getElementById("order-count");
+  const footerEl = document.getElementById("orderFooter");
+  const doneCnt = orders.filter(o => o.done).length;
+  if (cntEl) cntEl.textContent = `${doneCnt}/${orders.length}`;
+  if (footerEl) footerEl.style.display = orders.length ? "flex" : "none";
+  if (!listEl) return;
+  if (!orders.length) {
+    listEl.innerHTML = `<div style="color:var(--text2);font-size:.78rem;padding:6px 0">Заказлар йўқ. Масалан: <i>Гўшт 20кг, Ун 5қоп</i></div>`;
+    return;
+  }
+  const sorted = [...orders.filter(o => !o.done), ...orders.filter(o => o.done)];
+  listEl.innerHTML = sorted.map(o => `
+    <div class="order-item ${o.done ? "done" : ""}">
+      <button type="button" class="order-check" onclick="toggleOrderDone(${o.id})" aria-label="Белгилаш">${o.done ? "✓" : ""}</button>
+      <div class="order-text-wrap" onclick="${o.done ? `toggleOrderDone(${o.id})` : `buyOrderItem(${o.id})`}">
+        <div class="order-text">${esc(o.text)}</div>
+        ${o.done && o.boughtPrice ? `<div class="order-meta">Олинди: ${fmt(o.boughtPrice)} сўм</div>` : ""}
+      </div>
+      ${!o.done ? `<button type="button" class="order-buy-btn" onclick="buyOrderItem(${o.id})">Олиш</button>` : ""}
+      <button type="button" class="row-btn" onclick="deleteOrderItem(${o.id})">✕</button>
+    </div>`).join("");
+}
+
+/* ══════════════════════════════════════════
+   🚚 ҚЎШИМЧА ХАРАЖАТЛАР (ЙЎЛ КИРА, ДОСТАВКА, ...)
+══════════════════════════════════════════ */
+function quickFillExtra(label) {
+  const nEl = document.getElementById("extraNameInp");
+  const aEl = document.getElementById("extraAmtInp");
+  if (nEl) nEl.value = label;
+  if (aEl) aEl.focus();
+}
+function addExtraExpense() {
+  const nEl = document.getElementById("extraNameInp");
+  const aEl = document.getElementById("extraAmtInp");
+  const label = nEl ? nEl.value.trim() : "";
+  const amount = aEl ? Math.round(+aEl.value) : 0;
+  if (!label) { showToast("⚠️ Харажат номини киритинг"); if (nEl) nEl.focus(); return; }
+  if (!amount || amount <= 0) { showToast("⚠️ Суммани киритинг"); if (aEl) aEl.focus(); return; }
+  extraExpenses.push({
+    id: Date.now() + Math.random(),
+    label,
+    amount,
+    date: getPurchaseDate()
+  });
+  if (nEl) nEl.value = "";
+  if (aEl) aEl.value = "";
+  renderExtraExpenses();
+  updateStats();
+  showToast(`🚚 ${label}: ${fmt(amount)} сўм қўшилди`);
+}
+function delExtraExpense(i) {
+  extraExpenses.splice(i, 1);
+  renderExtraExpenses();
+  updateStats();
+}
+function renderExtraExpenses() {
+  const list = document.getElementById("extraList");
+  const cntEl = document.getElementById("extra-count");
+  const subEl = document.getElementById("extraSub");
+  const subValEl = document.getElementById("extraSubVal");
+  if (cntEl) cntEl.textContent = extraExpenses.length;
+  if (!list) return;
+  if (!extraExpenses.length) {
+    list.innerHTML = `<div style="color:var(--text2);font-size:.78rem;padding:4px 0">Қўшимча харажат йўқ</div>`;
+    if (subEl) subEl.style.display = "none";
+    return;
+  }
+  list.innerHTML = extraExpenses.map((x, i) => `
+    <div class="item-row">
+      <div class="item-body">
+        <div class="item-name">🚚 ${esc(x.label)}</div>
+      </div>
+      <span class="item-price">${fmt(x.amount)}</span>
+      <button type="button" class="row-btn" onclick="delExtraExpense(${i})">✕</button>
+    </div>`).join("");
+  const total = extraExpenses.reduce((s, x) => s + (x.amount || 0), 0);
+  if (subEl) subEl.style.display = "block";
+  if (subValEl) subValEl.textContent = fmt(total);
+}
+
+/* ══════════════════════════════════════════
+   👥 СОТУВЧИЛАР (ПОСТАВШИКЛАР)
+══════════════════════════════════════════ */
+function getSuppliers() {
+  return safeGetJSON("bz_suppliers", []);
+}
+function saveSuppliers(arr) {
+  localStorage.setItem("bz_suppliers", JSON.stringify(arr));
+}
+function openSuppliersModal() {
+  renderSuppliersModal();
+  const m = document.getElementById("suppliersModal");
+  if (m) m.classList.add("open");
+}
+function closeSuppliersModal(e) {
+  if (!e || e.target === document.getElementById("suppliersModal")) {
+    const m = document.getElementById("suppliersModal");
+    if (m) m.classList.remove("open");
+  }
+}
+function addSupplier() {
+  const nameEl = document.getElementById("supName");
+  const mktEl = document.getElementById("supMarket");
+  const phoneEl = document.getElementById("supPhone");
+  const noteEl = document.getElementById("supNote");
+  const name = nameEl ? nameEl.value.trim() : "";
+  if (!name) { showToast("⚠️ Сотувчи исмини киритинг"); if (nameEl) nameEl.focus(); return; }
+  const sup = {
+    id: Date.now() + Math.random(),
+    name,
+    market: mktEl ? mktEl.value.trim() : "",
+    phone: phoneEl ? phoneEl.value.trim() : "",
+    note: noteEl ? noteEl.value.trim() : ""
+  };
+  if (typeof bzSaveSupplier === "function") bzSaveSupplier(sup);
+  const sups = getSuppliers();
+  sups.push(sup);
+  saveSuppliers(sups);
+  if (nameEl) nameEl.value = "";
+  if (mktEl) mktEl.value = "";
+  if (phoneEl) phoneEl.value = "";
+  if (noteEl) noteEl.value = "";
+  renderSuppliersModal();
+  renderSupplierQuickChips();
+  showToast("✅ Сотувчи сақланди: " + name);
+}
+function deleteSupplier(id) {
+  const sups = getSuppliers();
+  const idx = sups.findIndex(s => s.id === id);
+  if (idx < 0) return;
+  const sup = sups[idx];
+  if (!confirm(`"${sup.name}" сотувчи ўчирилсинми?`)) return;
+  sups.splice(idx, 1);
+  saveSuppliers(sups);
+  if (typeof bzDeleteSupplier === "function") bzDeleteSupplier(sup);
+  renderSuppliersModal();
+  renderSupplierQuickChips();
+  showToast("🗑️ Сотувчи ўчирилди");
+}
+function pickSupplierForDebt(name, market) {
+  const whoEl = document.getElementById("debtWho");
+  if (whoEl) whoEl.value = name || "";
+  if (market) bzAutoSelectMarket(market);
+  closeSuppliersModal();
+  goTab("debt");
+  const inp = document.getElementById("debtInp");
+  if (inp) inp.focus();
+  showToast("👤 Танланди: " + name);
+}
+function renderSupplierQuickChips() {
+  const cont = document.getElementById("supplierQuickChips");
+  if (!cont) return;
+  const sups = getSuppliers();
+  if (!sups.length) { cont.innerHTML = ""; return; }
+  cont.innerHTML = sups.slice(0, 8).map(s => {
+    const safeName = esc(s.name).replace(/"/g, "&quot;");
+    const safeMkt = esc(s.market || "").replace(/"/g, "&quot;");
+    return `<button type="button" class="supplier-chip" data-name="${safeName}" data-market="${safeMkt}" onclick="pickSupplierForDebt(this.dataset.name, this.dataset.market)">👤 ${esc(s.name)}</button>`;
+  }).join("");
+}
+function renderSuppliersModal() {
+  const listEl = document.getElementById("suppliersList");
+  if (!listEl) return;
+  const sups = getSuppliers();
+  const debts = safeGetJSON("bz_debts", []);
+  if (!sups.length) {
+    listEl.innerHTML = `<div class="empty-state"><span class="empty-icon">👥</span>Ҳали сотувчи қўшилмаган</div>`;
+    return;
+  }
+  listEl.innerHTML = sups.map(s => {
+    const debtSum = debts
+      .filter(d => (d.who || "").trim().toLowerCase() === (s.name || "").trim().toLowerCase())
+      .reduce((acc, d) => acc + (d.totalPrice || 0), 0);
+    const safeName = esc(s.name).replace(/"/g, "&quot;");
+    const safeMkt = esc(s.market || "").replace(/"/g, "&quot;");
+    const safeTel = s.phone ? s.phone.replace(/[^\d+]/g, "") : "";
+    return `
+      <div class="supplier-card">
+        <div class="item-body">
+          <div class="item-name">👤 ${esc(s.name)}${s.market ? ` <span style="font-weight:400;font-size:.74rem;color:var(--text2)">· ${esc(s.market)}</span>` : ""}</div>
+          <div class="item-sub">
+            ${s.phone ? `<a href="tel:${esc(safeTel)}" style="color:var(--blue);text-decoration:none">📞 ${esc(s.phone)}</a>` : ""}
+            ${s.note ? ` · ${esc(s.note)}` : ""}
+          </div>
+          ${debtSum > 0 ? `<div class="debt-progress" style="color:var(--red);background:var(--red-bg)">Қарз: ${fmt(debtSum)} сўм</div>` : ""}
+        </div>
+        <button type="button" class="order-buy-btn" data-name="${safeName}" data-market="${safeMkt}" onclick="pickSupplierForDebt(this.dataset.name, this.dataset.market)">📋 Қарз</button>
+        <button type="button" class="row-btn" onclick="deleteSupplier(${s.id})">✕</button>
+      </div>`;
+  }).join("");
+}
+
+/* ══════════════════════════════════════════
+   💵 ҚАРЗНИ ҚИСМАН ЁКИ ТЎЛИҚ ТЎЛАШ
+══════════════════════════════════════════ */
+function getDebtPayments() {
+  return safeGetJSON("bz_debt_payments", []);
+}
+function saveDebtPayments(arr) {
+  sortHistoryDesc(arr);
+  localStorage.setItem("bz_debt_payments", JSON.stringify(arr));
+}
+function openDebtPayModal(idx) {
+  loadAllDebts();
+  const d = allDebtsArray[idx];
+  if (!d) return;
+  _payingDebtIdx = idx;
+  const infoEl = document.getElementById("debtPayInfo");
+  if (infoEl) {
+    infoEl.innerHTML = `<b>${esc(d.name)}</b>${d.kg ? " " + esc(formatQty(d)) : ""}<br>👤 ${esc(d.who || "—")} · 📍 ${esc(d.market || "—")}<br>Қолдиқ қарз: <b style="color:var(--red)">${fmt(d.totalPrice)} сўм</b>`;
+  }
+  const amtEl = document.getElementById("debtPayAmount");
+  if (amtEl) amtEl.value = d.totalPrice;
+  const cashChk = document.getElementById("debtPayFromCash");
+  if (cashChk) cashChk.checked = true;
+  const noteEl = document.getElementById("debtPayNote");
+  if (noteEl) noteEl.value = "";
+  const m = document.getElementById("debtPayModal");
+  if (m) m.classList.add("open");
+}
+function closeDebtPayModal(e) {
+  if (!e || e.target === document.getElementById("debtPayModal")) {
+    const m = document.getElementById("debtPayModal");
+    if (m) m.classList.remove("open");
+    _payingDebtIdx = null;
+  }
+}
+function confirmDebtPayment() {
+  loadAllDebts();
+  if (_payingDebtIdx === null || !allDebtsArray[_payingDebtIdx]) {
+    showToast("⚠️ Қарз топилмади");
+    return;
+  }
+  const d = allDebtsArray[_payingDebtIdx];
+  const amtEl = document.getElementById("debtPayAmount");
+  const cashChk = document.getElementById("debtPayFromCash");
+  const noteEl = document.getElementById("debtPayNote");
+  const payAmt = amtEl ? Math.round(+amtEl.value) : 0;
+  if (!payAmt || payAmt <= 0) { showToast("⚠️ Тўлов суммасини киритинг"); return; }
+  if (payAmt > d.totalPrice) { showToast("⚠️ Сумма қарздан катта бўлмаслиги керак"); return; }
+
+  const fromCash = cashChk ? Boolean(cashChk.checked) : true;
+  const note = noteEl ? noteEl.value.trim() : "";
+  const now = new Date();
+  const isFull = payAmt === d.totalPrice;
+  const rec = {
+    id: Date.now() + Math.random(),
+    debtId: d.id,
+    debtName: d.name,
+    who: d.who || "",
+    market: d.market || "",
+    amount: payAmt,
+    fromCash,
+    date: getPurchaseDate(),
+    time: now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+    note,
+    fullPaid: isFull
+  };
+
+  if (typeof bzSaveDebtPayment === "function") bzSaveDebtPayment(rec);
+  const pays = getDebtPayments();
+  pays.unshift(rec);
+  saveDebtPayments(pays);
+
+  if (fromCash) {
+    setCashBalance(getCashBalance() - payAmt);
+  }
+
+  if (isFull) {
+    allDebtsArray.splice(_payingDebtIdx, 1);
+    saveAllDebtsToStorage();
+    if (typeof bzDeleteDebt === "function") bzDeleteDebt(d);
+    showToast(`✅ Қарз тўлиқ ёпилди: ${fmt(payAmt)} сўм`);
+  } else {
+    d.originalAmount = d.originalAmount || d.totalPrice;
+    d.paidAmount = (d.paidAmount || 0) + payAmt;
+    d.totalPrice = d.totalPrice - payAmt;
+    d.payments = [...(d.payments || []), rec];
+    saveAllDebtsToStorage();
+    if (typeof bzSaveDebt === "function") bzSaveDebt(d);
+    showToast(`✅ Тўланди: ${fmt(payAmt)} сўм. Қолди: ${fmt(d.totalPrice)} сўм`);
+  }
+
+  closeDebtPayModal();
+  renderAllDebts();
+  const supM = document.getElementById("suppliersModal");
+  if (supM && supM.classList.contains("open")) renderSuppliersModal();
+  updateStats();
+  updateDashboard();
+}
+function openDebtPaymentsModal() {
+  renderDebtPaymentsModal();
+  const m = document.getElementById("debtPaymentsModal");
+  if (m) m.classList.add("open");
+}
+function closeDebtPaymentsModal(e) {
+  if (!e || e.target === document.getElementById("debtPaymentsModal")) {
+    const m = document.getElementById("debtPaymentsModal");
+    if (m) m.classList.remove("open");
+  }
+}
+function renderDebtPaymentsModal() {
+  const pays = sortHistoryDesc([...getDebtPayments()]);
+  const total = pays.reduce((s, p) => s + (+p.amount || 0), 0);
+  const sumEl = document.getElementById("debtPayHistSummary");
+  if (sumEl) sumEl.innerHTML = `Жами тўланган: <b>${fmt(total)} сўм</b> &nbsp;·&nbsp; ${pays.length} та тўлов`;
+  const listEl = document.getElementById("debtPayHistList");
+  if (!listEl) return;
+  if (!pays.length) {
+    listEl.innerHTML = `<div class="empty-state"><span class="empty-icon">📜</span>Ҳали қарз тўловлари йўқ</div>`;
+    return;
+  }
+  listEl.innerHTML = pays.map(p => `
+    <div class="cashin-row">
+      <div class="item-body">
+        <div class="item-name">${esc(p.debtName)}${p.fullPaid ? " ✅" : " (қисман)"}</div>
+        <div class="item-sub">📅 ${fmtD(p.date)} ${esc(p.time || "")}${p.who ? " · 👤 " + esc(p.who) : ""}${p.fromCash ? " · 💵 Кассадан" : " · Бошқа манба"}${p.note ? " · " + esc(p.note) : ""}</div>
+      </div>
+      <span class="item-price" style="color:var(--green)">${fmt(p.amount)}</span>
+    </div>`).join("");
+}
+
+/* ══════════════════════════════════════════
+   📊 КУНЛИК КАССА СВЕРКАСИ
+══════════════════════════════════════════ */
+function buildSverkaReport(targetDate) {
+  const d = isValidDateStr(targetDate) ? targetDate : today();
+  const isToday = d === today();
+  const cashInLog = getCashInLog().filter(c => c.date === d);
+  const histDay = safeGetJSON("bz_history", []).filter(e => e.date === d);
+  const paysDay = getDebtPayments().filter(p => p.date === d);
+  const debtsAll = safeGetJSON("bz_debts", []);
+  const debtsDay = debtsAll.filter(x => x.date === d);
+
+  const cashInSum = cashInLog.reduce((s, c) => s + (+c.amount || 0), 0);
+  const goodsCash = histDay.reduce((s, e) => s + (e.cashTotal ?? e.spent ?? 0), 0);
+  const goodsCard = histDay.reduce((s, e) => s + (e.cardTotal || 0), 0);
+  const goodsTotal = goodsCash + goodsCard;
+  const extraSum = histDay.reduce((s, e) => s + (e.extraTotal || 0), 0);
+  const debtPaidCash = paysDay.filter(p => p.fromCash).reduce((s, p) => s + (+p.amount || 0), 0);
+  const debtPaidOther = paysDay.filter(p => !p.fromCash).reduce((s, p) => s + (+p.amount || 0), 0);
+  const newDebtSum = debtsDay.reduce((s, x) => s + (+x.totalPrice || 0), 0);
+  const activeDebtSum = debtsAll.reduce((s, x) => s + (+x.totalPrice || 0), 0);
+  const currentKassa = getCashBalance();
+
+  const cashSpentTotal = goodsCash + extraSum + debtPaidCash;
+  const openingKassa = currentKassa - cashInSum + cashSpentTotal;
+
+  let r = `📊 КУНЛИК СВЕРКА · ${fmtD(d)}\n`;
+  r += `${"─".repeat(26)}\n`;
+  if (isToday) {
+    r += `🌅 Бошланғич қолдиқ: ${fmt(openingKassa)} сўм\n`;
+  }
+  r += `➕ Кассага кирим: ${fmt(cashInSum)} сўм`;
+  if (cashInLog.length) {
+    const sources = cashInLog.filter(c => c.from).map(c => `${c.from}: ${fmt(c.amount)}`).join(", ");
+    if (sources) r += ` (${sources})`;
+  }
+  r += `\n`;
+  r += `🛒 Товарлар харажати: ${fmt(goodsTotal)} сўм\n`;
+  if (goodsCard > 0) r += `   └ Нақд: ${fmt(goodsCash)} · Карта: ${fmt(goodsCard)}\n`;
+  r += `🚚 Қўшимча харажат: ${fmt(extraSum)} сўм\n`;
+  r += `💵 Қарз тўланди (нақд): ${fmt(debtPaidCash)} сўм\n`;
+  if (debtPaidOther > 0) r += `🏦 Қарз тўланди (бошқа): ${fmt(debtPaidOther)} сўм\n`;
+  r += `${"─".repeat(26)}\n`;
+  if (isToday) {
+    r += `✅ Қўлдаги қолдиқ: ${fmt(currentKassa)} сўм\n`;
+  } else {
+    r += `📉 Кунлик соф фарқ (нақд): ${fmt(cashInSum - cashSpentTotal)} сўм\n`;
+    r += `💼 Жорий касса қолдиғи: ${fmt(currentKassa)} сўм\n`;
+  }
+  r += `📋 Шу кунги янги қарз: ${fmt(newDebtSum)} сўм\n`;
+  r += `📌 Жами фаол қарз: ${fmt(activeDebtSum)} сўм`;
+  return r;
+}
+function openSverkaModal(dateStr) {
+  const dateEl = document.getElementById("sverkaDate");
+  if (dateEl) dateEl.value = isValidDateStr(dateStr) ? dateStr : getPurchaseDate();
+  renderSverkaContent();
+  const m = document.getElementById("sverkaModal");
+  if (m) m.classList.add("open");
+}
+function closeSverkaModal(e) {
+  if (!e || e.target === document.getElementById("sverkaModal")) {
+    const m = document.getElementById("sverkaModal");
+    if (m) m.classList.remove("open");
+  }
+}
+function renderSverkaContent() {
+  const dateEl = document.getElementById("sverkaDate");
+  const d = dateEl && isValidDateStr(dateEl.value) ? dateEl.value : today();
+  const contentEl = document.getElementById("sverkaContent");
+  if (contentEl) contentEl.textContent = buildSverkaReport(d);
+}
+function copySverkaReport() {
+  const el = document.getElementById("sverkaContent");
+  const txt = el ? el.textContent : "";
+  if (!txt) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => showToast("📋 Сверка нусха олинди")).catch(() => bzCopyFallback(txt));
+  } else {
+    bzCopyFallback(txt);
+  }
+}
+async function sendSverkaReport() {
+  const el = document.getElementById("sverkaContent");
+  const txt = el ? el.textContent : "";
+  if (!txt) return;
+  await sendTGText(txt);
+}
+
+/* ══════════════════════════════════════════
+   🔁 ЗАКУПКАНИ 1 ТУГМАДА ТАКРОРЛАШ
+══════════════════════════════════════════ */
+function repeatPurchaseItems(entry) {
+  if (!entry) { showToast("⚠️ Тарихда закупка топилмади"); return; }
+  const items = [...(entry.cashItems || []), ...(entry.cardItems || [])];
+  const extras = entry.extraExpenses || [];
+  if (!items.length && !extras.length) {
+    showToast("⚠️ Бу ёзувда товарлар йўқ");
+    return;
+  }
+  if (cashItems.length > 0 || extraExpenses.length > 0) {
+    if (!confirm("Саватда товарлар бор. Ёнига қўшиб юклайми?")) return;
+  }
+  const d = getPurchaseDate();
+  const mkt = entry.market || getMarket();
+  items.forEach(it => {
+    cashItems.push({
+      name: it.name,
+      kg: it.kg || null,
+      unit: it.kg ? itemUnit(it) : null,
+      unitPrice: it.unitPrice || null,
+      totalPrice: it.totalPrice || 0,
+      seq: itemSeq++,
+      market: mkt,
+      date: d
+    });
+  });
+  extras.forEach(x => {
+    extraExpenses.push({
+      id: Date.now() + Math.random(),
+      label: x.label,
+      amount: x.amount,
+      date: d
+    });
+  });
+  if (entry.market) {
+    const btn = Array.from(document.querySelectorAll(".market-btn"))
+      .find(b => b.querySelector(".mb-name")?.textContent.trim() === entry.market);
+    if (btn) {
+      selectMarket(btn, entry.market);
+    } else {
+      const otherBtn = Array.from(document.querySelectorAll(".market-btn"))
+        .find(b => b.querySelector(".mb-name")?.textContent.trim() === "Бошқа");
+      if (otherBtn) {
+        selectMarket(otherBtn, "Бошқа");
+        const cm = document.getElementById("customMarket");
+        if (cm) cm.value = entry.market;
+      }
+    }
+  }
+  renderCash();
+  renderExtraExpenses();
+  updateStats();
+  goTab("main");
+  showToast(`🔁 ${items.length} та товар юкланди! Нархларни текширинг`);
+}
+function repeatLastPurchase() {
+  const h = sortHistoryDesc([...safeGetJSON("bz_history", [])]);
+  if (!h.length) { showToast("⚠️ Тарихда ҳали закупка йўқ"); return; }
+  repeatPurchaseItems(h[0]);
+}
+function repeatHistEntry(realIdx) {
+  const h = safeGetJSON("bz_history", []);
+  repeatPurchaseItems(h[realIdx]);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initDark();
   updateTgPill();
@@ -4262,8 +5198,17 @@ document.addEventListener("DOMContentLoaded", () => {
   if (debtDateEl) debtDateEl.value = today();
   const histMonthEl = document.getElementById("histMonth");
   if (histMonthEl) histMonthEl.value = today().slice(0, 7);
+  if (localStorage.getItem("bz_order_collapsed") === "1") {
+    const ob = document.getElementById("orderBody");
+    const oc = document.getElementById("orderChevron");
+    if (ob) ob.style.display = "none";
+    if (oc) oc.classList.add("collapsed");
+  }
+  renderOrders();
   renderCash();
+  renderExtraExpenses();
   renderTemplates();
+  renderSupplierQuickChips();
   loadAllDebts();
   renderAllDebts();
 
