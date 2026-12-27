@@ -85,6 +85,8 @@ let cardItems = [];
 let extraExpenses = [];
 let _activeOrderId = null;
 let _payingDebtIdx = null;
+let _debtWhoManual = false;
+let _debtWhoAutoFilled = false;
 let itemSeq = 0;
 let period    = "week";
 let barInst   = null;
@@ -1465,14 +1467,29 @@ function addDebt() {
     showToast("⚠️ Товар номини киритинг"); 
     return; 
   }
-  const p    = parse(t);
+  const extracted = bzExtractDebtWhoFromText(t, true);
+  const parseTarget = extracted ? extracted.cleanText : t;
+  const p    = parse(parseTarget);
   if (!p) { 
-    showToast("⚠️ Формат: Кийим 150000 ёки Мош 10кг (15000) 150000"); 
+    showToast("⚠️ Формат: Гўшт 150000 ёки Алидан мош 10кг 150000"); 
     return; 
   }
   const date = document.getElementById("debtDate").value  || today();
-  const who  = document.getElementById("debtWho").value.trim();
+  const whoEl = document.getElementById("debtWho");
+  const whoInput = whoEl ? whoEl.value.trim() : "";
   const market = getMarket();
+
+  let who = "";
+  if (_debtWhoManual && whoInput) {
+    who = whoInput;
+  } else if (extracted && extracted.who) {
+    who = extracted.who;
+  } else if (whoInput) {
+    who = whoInput;
+  } else {
+    const pred = bzPredictDebtWhoByItem(p.name, market);
+    who = pred ? pred.who : "";
+  }
   
   const newDebt = {
     ...p, 
@@ -1486,16 +1503,24 @@ function addDebt() {
   loadAllDebts();
   allDebtsArray.push(newDebt);
   saveAllDebtsToStorage();
+  if (who) bzLearnDebtWho(p.name, who, market);
   
   inp.value = "";
-  document.getElementById("debtWho").value = "";
+  if (whoEl) {
+    whoEl.value = "";
+    whoEl.classList.remove("auto-filled");
+  }
+  _debtWhoManual = false;
+  _debtWhoAutoFilled = false;
+  bzHideDebtWhoHint();
   document.getElementById("debtDate").value = today();
   inp.focus();
   
   renderAllDebts();
+  renderSupplierQuickChips();
   updateStats();
   
-  showToast("✅ Қарз сақланди: " + p.name + " - " + fmt(p.totalPrice) + " сўм");
+  showToast("✅ Қарз сақланди: " + p.name + (who ? " (" + who + ")" : "") + " - " + fmt(p.totalPrice) + " сўм");
 }
 
 /* ── ALL DEBTS (БАРЧА ҚАРЗЛАР) ── */
@@ -1572,7 +1597,14 @@ function editAllDebt(idx) {
   if (!it) return;
   document.getElementById("debtInp").value = formatItemForInput(it);
   document.getElementById("debtDate").value = it.date || today();
-  document.getElementById("debtWho").value  = it.who  || "";
+  const whoEl = document.getElementById("debtWho");
+  if (whoEl) {
+    whoEl.value = it.who || "";
+    whoEl.classList.remove("auto-filled");
+  }
+  _debtWhoManual = Boolean(it.who);
+  _debtWhoAutoFilled = false;
+  bzHideDebtWhoHint();
   // Silently remove from list and Firebase for editing without confusing delete prompt
   allDebtsArray.splice(idx, 1);
   saveAllDebtsToStorage();
@@ -3159,7 +3191,7 @@ function exportCSV(scope = "month") {
 /* Барча маълумотларни JSON га экспорт */
 function exportJSON() {
   const data = {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     history:      safeGetJSON("bz_history",       []),
     debts:        safeGetJSON("bz_debts",         []),
@@ -3168,6 +3200,7 @@ function exportJSON() {
     cashIn:       safeGetJSON("bz_cash_in",       []),
     suppliers:    safeGetJSON("bz_suppliers",     []),
     debtPayments: safeGetJSON("bz_debt_payments", []),
+    debtWhoMap:   getDebtWhoMap(),
     cashBalance:  getCashBalance(),
     cardBalance:  getCardBalance(),
     tgToken:      localStorage.getItem("bz_tg_token") || "",
@@ -3255,6 +3288,16 @@ function importJSON() {
           if (p && !mergedPays.find(x => x.id === p.id)) { mergedPays.push(p); addedPays.push(p); }
         });
         sortHistoryDesc(mergedPays);
+        const mergedWhoMap = { ...getDebtWhoMap() };
+        if (data.debtWhoMap && typeof data.debtWhoMap === "object") {
+          Object.entries(data.debtWhoMap).forEach(([k, v]) => {
+            if (!v || typeof v !== "object") return;
+            const loc = mergedWhoMap[k];
+            if (!loc || (v.count || 0) >= (loc.count || 0) || (v.lastDate || "") > (loc.lastDate || "")) {
+              mergedWhoMap[k] = v;
+            }
+          });
+        }
 
         // Firebase га янги ёзувларни сақлаш (fbKey localStorage га тушиши учун олдин)
         if (typeof bzSaveHistoryEntry === "function") addedHistory.forEach(entry => bzSaveHistoryEntry(entry));
@@ -3264,6 +3307,7 @@ function importJSON() {
         if (typeof bzSaveCashInEntry === "function") addedCashIn.forEach(c => bzSaveCashInEntry(c));
         if (typeof bzSaveSupplier === "function") addedSups.forEach(s => bzSaveSupplier(s));
         if (typeof bzSaveDebtPayment === "function") addedPays.forEach(p => bzSaveDebtPayment(p));
+        if (data.debtWhoMap && typeof bzSaveDebtWhoMap === "function") bzSaveDebtWhoMap(mergedWhoMap);
 
         localStorage.setItem("bz_history",       JSON.stringify(mergedHistory));
         localStorage.setItem("bz_debts",         JSON.stringify(mergedDebts));
@@ -3272,6 +3316,7 @@ function importJSON() {
         localStorage.setItem("bz_cash_in",       JSON.stringify(mergedCashIn));
         localStorage.setItem("bz_suppliers",     JSON.stringify(mergedSups));
         localStorage.setItem("bz_debt_payments", JSON.stringify(mergedPays));
+        localStorage.setItem("bz_debt_who_map",  JSON.stringify(mergedWhoMap));
         if (data.cashBalance != null) setCashBalance(data.cashBalance);
         if (data.cardBalance != null) setCardBalance(data.cardBalance);
         if (data.tgToken) localStorage.setItem("bz_tg_token", data.tgToken);
@@ -3722,6 +3767,7 @@ function startDebtVoice() {
     const inp = document.getElementById("debtInp");
     if (inp) {
       inp.value = norm;
+      onDebtInputChange();
       inp.focus();
     }
     showToast("🎤 " + norm);
@@ -3893,27 +3939,37 @@ async function bzProcessAiAgent(query) {
     }
   }
 
-  // 2. BUYRUQ: Qarz qo'shish
+  // 2. BUYRUQ: Qarz qo'shish (kimligini avtomatik aniqlash bilan)
   if (/qarz|қарз/i.test(q) && /qo'?sh|қўш|yoz|ёз|berdim|бердим|berildi|берилди|oldi|олди/i.test(q)) {
     const clean = q.replace(/qarzga|қарзга|qarz|қарз|qo'?shildi|қўшилди|qo'?sh|қўш|yozildi|ёзилди|yozib\s*qo'?y|ёзиб\s*қўй|yoz|ёз|ёзинг|berildi|берилди|berdim|бердим|oldi|олди/gi, "").trim();
-    const p = parse(clean);
+    const extracted = bzExtractDebtWhoFromText(clean, true);
+    const parseTarget = extracted ? extracted.cleanText : clean;
+    const p = parse(parseTarget);
     if (p) {
+      const mkt = getMarket();
+      let who = extracted && extracted.who ? extracted.who : "";
+      if (!who) {
+        const pred = bzPredictDebtWhoByItem(p.name, mkt);
+        who = pred ? pred.who : "";
+      }
       loadAllDebts();
       const newDebt = {
         ...p,
         date: today(),
-        who: "",
-        market: getMarket(),
+        who,
+        market: mkt,
         savedAt: today(),
         id: Date.now() + Math.random()
       };
       allDebtsArray.push(newDebt);
       saveAllDebtsToStorage();
+      if (who) bzLearnDebtWho(p.name, who, mkt);
       if (typeof bzSaveDebt === "function") bzSaveDebt(newDebt);
       renderAllDebts();
+      renderSupplierQuickChips();
       updateStats();
       bzHaptic("success");
-      return `📋 <b>${esc(p.name)}</b> (${fmt(p.totalPrice)} сўм) қарзлар рўйхатига қўшилди!<br>Жами барча қарзлар: <b>${fmt(allDebtsArray.reduce((s,d)=>s+d.totalPrice,0))} сўм</b>`;
+      return `📋 <b>${esc(p.name)}</b>${who ? ` (👤 ${esc(who)})` : ""} — ${fmt(p.totalPrice)} сўм қарзлар рўйхатига қўшилди!<br>Жами барча қарзлар: <b>${fmt(allDebtsArray.reduce((s,d)=>s+d.totalPrice,0))} сўм</b>`;
     }
   }
 
@@ -4851,7 +4907,13 @@ function deleteSupplier(id) {
 }
 function pickSupplierForDebt(name, market) {
   const whoEl = document.getElementById("debtWho");
-  if (whoEl) whoEl.value = name || "";
+  if (whoEl) {
+    whoEl.value = name || "";
+    whoEl.classList.remove("auto-filled");
+  }
+  _debtWhoManual = Boolean(name);
+  _debtWhoAutoFilled = false;
+  bzHideDebtWhoHint();
   if (market) bzAutoSelectMarket(market);
   closeSuppliersModal();
   goTab("debt");
@@ -4863,12 +4925,312 @@ function renderSupplierQuickChips() {
   const cont = document.getElementById("supplierQuickChips");
   if (!cont) return;
   const sups = getSuppliers();
-  if (!sups.length) { cont.innerHTML = ""; return; }
-  cont.innerHTML = sups.slice(0, 8).map(s => {
+  const seen = new Set();
+  const chips = [];
+  sups.forEach(s => {
+    const k = bzCanonicalName(s.name);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    chips.push({ name: s.name, market: s.market || "" });
+  });
+  // Ko'p uchraydigan qarz beruvchilarni ham qo'shamiz
+  const freq = {};
+  safeGetJSON("bz_debts", []).forEach(d => {
+    if (!d.who) return;
+    const k = bzCanonicalName(d.who);
+    if (!k || seen.has(k)) return;
+    freq[k] = freq[k] || { name: d.who.trim(), market: d.market || "", count: 0 };
+    freq[k].count++;
+  });
+  Object.values(getDebtWhoMap()).forEach(m => {
+    if (!m || !m.who) return;
+    const k = bzCanonicalName(m.who);
+    if (!k || seen.has(k)) return;
+    freq[k] = freq[k] || { name: m.who.trim(), market: m.market || "", count: 0 };
+    freq[k].count += (m.count || 1);
+  });
+  Object.values(freq).sort((a, b) => b.count - a.count).forEach(p => {
+    if (chips.length < 8) {
+      seen.add(bzCanonicalName(p.name));
+      chips.push({ name: p.name, market: p.market });
+    }
+  });
+  if (!chips.length) { cont.innerHTML = ""; return; }
+  cont.innerHTML = chips.slice(0, 8).map(s => {
     const safeName = esc(s.name).replace(/"/g, "&quot;");
     const safeMkt = esc(s.market || "").replace(/"/g, "&quot;");
     return `<button type="button" class="supplier-chip" data-name="${safeName}" data-market="${safeMkt}" onclick="pickSupplierForDebt(this.dataset.name, this.dataset.market)">👤 ${esc(s.name)}</button>`;
   }).join("");
+}
+
+/* ══════════════════════════════════════════
+   ✨ ҚАРЗ КИМГА ЭКАНЛИГИНИ АВТОМАТИК АНИҚЛАШ
+══════════════════════════════════════════ */
+function getDebtWhoMap() {
+  const m = safeGetJSON("bz_debt_who_map", {});
+  return (m && typeof m === "object" && !Array.isArray(m)) ? m : {};
+}
+function saveDebtWhoMap(map) {
+  localStorage.setItem("bz_debt_who_map", JSON.stringify(map));
+  if (typeof bzSaveDebtWhoMap === "function" && !window._bzSyncingDebtWhoMap) {
+    bzSaveDebtWhoMap(map);
+  }
+}
+function bzLearnDebtWho(itemName, who, market = "") {
+  const cleanWho = String(who || "").trim();
+  const key = bzCanonicalName(itemName);
+  if (!cleanWho || !key || key.length < 2) return;
+  const map = getDebtWhoMap();
+  const prev = map[key] || { who: cleanWho, market: market || "", count: 0, lastDate: today(), alts: {} };
+  const alts = (prev.alts && typeof prev.alts === "object") ? { ...prev.alts } : {};
+  if (!Object.keys(alts).length && prev.who && prev.count > 0) {
+    alts[prev.who] = prev.count;
+  }
+  alts[cleanWho] = (alts[cleanWho] || 0) + 1;
+  const topEntry = Object.entries(alts).sort((a, b) => b[1] - a[1])[0];
+  map[key] = {
+    who: topEntry ? topEntry[0] : cleanWho,
+    market: market || prev.market || "",
+    count: (prev.count || 0) + 1,
+    lastDate: today(),
+    alts
+  };
+  saveDebtWhoMap(map);
+}
+function bzCollectKnownDebtPeople() {
+  const seen = new Map();
+  const add = (name, market = "", note = "") => {
+    const clean = String(name || "").trim();
+    const k = bzCanonicalName(clean);
+    if (!k || k.length < 2) return;
+    if (!seen.has(k)) seen.set(k, { name: clean, market: market || "", note: note || "" });
+    else if (note && !seen.get(k).note) seen.get(k).note = note;
+  };
+  getSuppliers().forEach(s => add(s.name, s.market, s.note));
+  safeGetJSON("bz_debts", []).forEach(d => add(d.who, d.market));
+  getDebtPayments().forEach(p => add(p.who, p.market));
+  Object.values(getDebtWhoMap()).forEach(v => {
+    if (v && v.who) add(v.who, v.market);
+    if (v && v.alts) Object.keys(v.alts).forEach(n => add(n, v.market));
+  });
+  return Array.from(seen.values());
+}
+function bzFormatPersonName(rawName) {
+  const clean = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const cRaw = bzCanonicalName(clean);
+  const known = bzCollectKnownDebtPeople().find(p => bzCanonicalName(p.name) === cRaw);
+  if (known) return known.name;
+  const titles = new Set(["ака", "опа", "ука", "aka", "opa", "uka"]);
+  return clean.split(" ").map((w, i) => {
+    const lw = w.toLowerCase();
+    if (i > 0 && titles.has(lw)) return lw;
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(" ");
+}
+function bzExtractDebtWhoFromText(rawText, requireFullParse = false) {
+  if (!rawText || typeof rawText !== "string") return null;
+  const s = rawText.trim();
+  if (!s) return null;
+  const validRest = (rest) => {
+    const r = rest.trim();
+    if (r.length < 2) return false;
+    if (!/^[A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ]/.test(r)) return false;
+    if (requireFullParse) return Boolean(parse(r));
+    return /[A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ]{2,}/.test(r);
+  };
+
+  // 1. "Али ака: Сабзи 40000" ёки "Али - Сабзи 40000"
+  const mColon = s.match(/^([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`\s-]{2,30}?)\s*(?::|\s-\s)\s*(.+)$/);
+  if (mColon && validRest(mColon[2])) {
+    return { who: bzFormatPersonName(mColon[1]), cleanText: mColon[2].trim(), source: "text" };
+  }
+
+  // 2. "Алидан гўшт 150000", "Али акадан гўшт 5кг 500000", "Валига ун 5қоп * 180000"
+  const mPre = s.match(/^([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(?:дан|dan|га|ga|ка|ka|қа|qa)\s+(.+)$/i);
+  if (mPre && validRest(mPre[2]) && mPre[1].replace(/\s+/g, "").length >= 2) {
+    return { who: bzFormatPersonName(mPre[1]), cleanText: mPre[2].trim(), source: "text" };
+  }
+
+  // 3. "Пиёз 10кг 50000 Ботирдан" (охирида исм+қўшимча — фақат олдинги қисм тўлиқ parse бўлса)
+  const mSuf = s.match(/^(.+?)\s+([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(?:дан|dan|га|ga|ка|ka|қа|qa)$/i);
+  if (mSuf && parse(mSuf[1].trim()) && mSuf[2].replace(/\s+/g, "").length >= 2) {
+    return { who: bzFormatPersonName(mSuf[2]), cleanText: mSuf[1].trim(), source: "text" };
+  }
+
+  // 4. Таниқли сотувчи/қарз берувчи номи матн бошида ёки охирида
+  const people = bzCollectKnownDebtPeople().sort((a, b) => b.name.length - a.name.length);
+  const sWords = s.split(/\s+/);
+  for (const person of people) {
+    const pWords = person.name.trim().split(/\s+/);
+    if (sWords.length <= pWords.length) continue;
+    const headRaw = sWords.slice(0, pWords.length).join(" ");
+    const headStem = headRaw.replace(/(?:дан|dan|га|ga|ка|ka|қа|qa)$/i, "");
+    const cPerson = bzCanonicalName(person.name);
+    if (bzCanonicalName(headRaw) === cPerson || bzCanonicalName(headStem) === cPerson) {
+      const rest = sWords.slice(pWords.length).join(" ");
+      if (validRest(rest)) {
+        return { who: person.name, cleanText: rest, source: "text" };
+      }
+    }
+    const tailRaw = sWords.slice(-pWords.length).join(" ");
+    const tailStem = tailRaw.replace(/(?:дан|dan|га|ga|ка|ka|қа|qa)$/i, "");
+    if (bzCanonicalName(tailRaw) === cPerson || bzCanonicalName(tailStem) === cPerson) {
+      const before = sWords.slice(0, -pWords.length).join(" ");
+      if (parse(before)) {
+        return { who: person.name, cleanText: before, source: "text" };
+      }
+    }
+  }
+  return null;
+}
+function bzPredictDebtWhoByItem(itemName, market = "") {
+  const cItem = bzCanonicalName(itemName);
+  if (!cItem || cItem.length < 2) return null;
+  const scores = {};
+  const bump = (who, pts, reason) => {
+    const clean = String(who || "").trim();
+    if (!clean) return;
+    if (!scores[clean]) scores[clean] = { who: clean, score: 0, reason };
+    scores[clean].score += pts;
+    if (pts >= 50) scores[clean].reason = reason;
+  };
+
+  // 1. Ўрганилган харита (bz_debt_who_map)
+  Object.entries(getDebtWhoMap()).forEach(([k, v]) => {
+    if (!v || !v.who) return;
+    const mktBonus = (market && v.market && v.market === market) ? 15 : 0;
+    if (k === cItem) {
+      const basePts = 100 + (v.count || 1) * 10 + mktBonus;
+      if (v.alts && typeof v.alts === "object") {
+        Object.entries(v.alts).forEach(([altName, altCnt]) => {
+          bump(altName, 100 + (altCnt || 1) * 10 + mktBonus, "олдинги қарздан");
+        });
+      } else {
+        bump(v.who, basePts, "олдинги қарздан");
+      }
+    } else if (cItem.length >= 3 && (k.startsWith(cItem) || k.includes(cItem) || (k.length >= 3 && cItem.includes(k)))) {
+      bump(v.who, 40 + (v.count || 1) * 5 + mktBonus, "ўхшаш товардан");
+    }
+  });
+
+  // 2. Фаол қарзлар ва тўловлар тарихи
+  [...safeGetJSON("bz_debts", []), ...getDebtPayments()].forEach(d => {
+    if (!d || !d.who) return;
+    const cName = bzCanonicalName(d.name || d.debtName || "");
+    if (!cName) return;
+    const mktBonus = (market && d.market && d.market === market) ? 10 : 0;
+    if (cName === cItem) {
+      bump(d.who, 60 + mktBonus, "олдинги қарздан");
+    } else if (cItem.length >= 3 && (cName.startsWith(cItem) || cName.includes(cItem))) {
+      bump(d.who, 25 + mktBonus, "ўхшаш товардан");
+    }
+  });
+
+  // 3. Сотувчи изоҳи / растаси
+  getSuppliers().forEach(s => {
+    if (!s || !s.name || !s.note) return;
+    const cNote = bzCanonicalName(s.note);
+    if (cItem.length >= 3 && cNote.includes(cItem)) {
+      const mktBonus = (market && s.market && s.market === market) ? 15 : 0;
+      bump(s.name, 50 + mktBonus, "сотувчи изоҳидан");
+    }
+  });
+
+  const ranked = Object.values(scores).sort((a, b) => b.score - a.score);
+  if (!ranked.length) return null;
+  return {
+    who: ranked[0].who,
+    reason: ranked[0].reason,
+    alternatives: ranked.slice(1, 4).map(r => r.who)
+  };
+}
+function bzDetectDebtWho(rawText) {
+  if (!rawText || !rawText.trim()) return null;
+  const extracted = bzExtractDebtWhoFromText(rawText, false);
+  if (extracted && extracted.who) {
+    return { who: extracted.who, cleanText: extracted.cleanText, source: "text", reason: "матндан", alternatives: [] };
+  }
+  const parsed = parse(rawText);
+  const itemName = parsed ? parsed.name : rawText.trim().replace(/\s+[\d.,*()].*$/, "").trim();
+  const pred = bzPredictDebtWhoByItem(itemName, getMarket());
+  if (pred) {
+    return { who: pred.who, cleanText: rawText, source: "history", reason: pred.reason, alternatives: pred.alternatives };
+  }
+  return null;
+}
+function bzHideDebtWhoHint() {
+  const hint = document.getElementById("debtWhoAutoHint");
+  if (hint) { hint.style.display = "none"; hint.innerHTML = ""; }
+}
+function onDebtWhoManualInput() {
+  const whoEl = document.getElementById("debtWho");
+  _debtWhoManual = Boolean(whoEl && whoEl.value.trim());
+  _debtWhoAutoFilled = false;
+  if (whoEl) whoEl.classList.remove("auto-filled");
+  bzHideDebtWhoHint();
+}
+function selectAutoDebtWho(name) {
+  const whoEl = document.getElementById("debtWho");
+  if (whoEl) {
+    whoEl.value = name || "";
+    whoEl.classList.remove("auto-filled");
+  }
+  _debtWhoManual = true;
+  _debtWhoAutoFilled = false;
+  bzHideDebtWhoHint();
+}
+function clearAutoDebtWho() {
+  const whoEl = document.getElementById("debtWho");
+  if (whoEl) {
+    whoEl.value = "";
+    whoEl.classList.remove("auto-filled");
+  }
+  _debtWhoManual = true;
+  _debtWhoAutoFilled = false;
+  bzHideDebtWhoHint();
+}
+function onDebtInputChange() {
+  const inp = document.getElementById("debtInp");
+  const whoEl = document.getElementById("debtWho");
+  const hint = document.getElementById("debtWhoAutoHint");
+  const val = inp ? inp.value.trim() : "";
+
+  if (!val) {
+    _debtWhoManual = false;
+    if (_debtWhoAutoFilled && whoEl) {
+      whoEl.value = "";
+      whoEl.classList.remove("auto-filled");
+    }
+    _debtWhoAutoFilled = false;
+    bzHideDebtWhoHint();
+    return;
+  }
+
+  if (_debtWhoManual) return;
+
+  const res = bzDetectDebtWho(val);
+  if (res && res.who) {
+    if (whoEl) {
+      whoEl.value = res.who;
+      whoEl.classList.add("auto-filled");
+    }
+    _debtWhoAutoFilled = true;
+    if (hint) {
+      const altsHtml = (res.alternatives || []).length
+        ? `<div class="debt-auto-alts">${res.alternatives.map(a => `<button type="button" class="debt-auto-alt-btn" data-who="${esc(a).replace(/"/g, "&quot;")}" onclick="selectAutoDebtWho(this.dataset.who)">${esc(a)}</button>`).join("")}</div>`
+        : "";
+      hint.innerHTML = `<div style="flex:1;min-width:0">✨ Автоматик: <b>${esc(res.who)}</b> <span style="opacity:.75;font-weight:500">(${esc(res.reason)})</span>${altsHtml}</div><button type="button" class="debt-auto-clear" onclick="clearAutoDebtWho()" title="Тозалаш">✕</button>`;
+      hint.style.display = "flex";
+    }
+  } else if (_debtWhoAutoFilled) {
+    if (whoEl) {
+      whoEl.value = "";
+      whoEl.classList.remove("auto-filled");
+    }
+    _debtWhoAutoFilled = false;
+    bzHideDebtWhoHint();
+  }
 }
 function renderSuppliersModal() {
   const listEl = document.getElementById("suppliersList");

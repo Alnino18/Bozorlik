@@ -412,6 +412,31 @@ function bzStartListeners() {
       if (m && m.classList.contains("open") && typeof renderDebtPaymentsModal === "function") renderDebtPaymentsModal();
     });
   }
+
+  // 6.10 Qarz kimdan/kimga avtomatik xaritasi (debt_who_map)
+  const dwmRef = bzRef("debt_who_map");
+  if (dwmRef) {
+    dwmRef.on("value", snap => {
+      const cloudMap = snap.val();
+      const localMap = bzSafeJSON("bz_debt_who_map", {});
+      if (!cloudMap || typeof cloudMap !== "object") {
+        if (Object.keys(localMap).length > 0) bzSaveDebtWhoMap(localMap);
+        return;
+      }
+      const merged = { ...localMap };
+      Object.entries(cloudMap).forEach(([k, v]) => {
+        if (!v || typeof v !== "object") return;
+        const loc = merged[k];
+        if (!loc || (v.count || 0) >= (loc.count || 0) || (v.lastDate || "") > (loc.lastDate || "")) {
+          merged[k] = v;
+        }
+      });
+      window._bzSyncingDebtWhoMap = true;
+      localStorage.setItem("bz_debt_who_map", JSON.stringify(merged));
+      window._bzSyncingDebtWhoMap = false;
+      if (typeof renderSupplierQuickChips === "function") renderSupplierQuickChips();
+    });
+  }
 }
 
 // ─── 7. YOZISH FUNKSIYALARI ──────────────────────────────────────────────────
@@ -542,6 +567,17 @@ function bzSaveDebtPayment(pay) {
   const key = pay.fbKey || (pay.id ? bzSafeKey(pay.id) : ref.push().key);
   pay.fbKey = key;
   ref.child(key).set(pay).catch(e => console.warn("bzSaveDebtPayment:", e));
+}
+
+function bzSaveDebtWhoMap(map) {
+  const ref = bzRef("debt_who_map");
+  if (!ref || !map || typeof map !== "object") return;
+  const clean = {};
+  Object.entries(map).forEach(([k, v]) => {
+    const safeK = bzSafeKey(k);
+    if (safeK && v) clean[safeK] = v;
+  });
+  ref.set(clean).catch(e => console.warn("bzSaveDebtWhoMap:", e));
 }
 
 // ─── 8. APP.JS FUNKSIYALARINI PATCH QILISH ─────────────────────────────────
@@ -731,7 +767,7 @@ window.bzExportFromFirebase = async function() {
     const uid = window.BZ_FB.uid;
     const db  = window.BZ_FB.db;
 
-    const [balSnap, histSnap, debtSnap, tmplSnap, settSnap, ordSnap, ciSnap, supSnap, dpSnap] = await Promise.all([
+    const [balSnap, histSnap, debtSnap, tmplSnap, settSnap, ordSnap, ciSnap, supSnap, dpSnap, dwmSnap] = await Promise.all([
       db.ref("users/" + uid + "/balances").once("value"),
       db.ref("users/" + uid + "/history").once("value"),
       db.ref("users/" + uid + "/debts").once("value"),
@@ -741,6 +777,7 @@ window.bzExportFromFirebase = async function() {
       db.ref("users/" + uid + "/cash_in").once("value"),
       db.ref("users/" + uid + "/suppliers").once("value"),
       db.ref("users/" + uid + "/debt_payments").once("value"),
+      db.ref("users/" + uid + "/debt_who_map").once("value"),
     ]);
 
     const bal      = balSnap.val()  || {};
@@ -752,6 +789,7 @@ window.bzExportFromFirebase = async function() {
     const ciObj    = ciSnap.val()   || {};
     const supObj   = supSnap.val()  || {};
     const dpObj    = dpSnap.val()   || {};
+    const debtWhoMap = dwmSnap.val() || {};
 
     const history   = Object.values(histObj).sort((a, b) => {
       const ka = (a.date || "") + (a.time || "");
@@ -766,7 +804,7 @@ window.bzExportFromFirebase = async function() {
     const debtPayments = Object.values(dpObj);
 
     const data = {
-      version:     2,
+      version:     3,
       exportedAt:  new Date().toISOString(),
       source:      "firebase",
       history,
@@ -776,6 +814,7 @@ window.bzExportFromFirebase = async function() {
       cashIn,
       suppliers,
       debtPayments,
+      debtWhoMap,
       cashBalance: bal.cash || 0,
       cardBalance: bal.card || 0,
       tgToken:     sett.tg_token || "",

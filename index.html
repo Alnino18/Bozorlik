@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=9"/>
+  <link rel="stylesheet" href="style.css?v=10"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -271,18 +271,20 @@
         <span class="section-icon debt-icon">📋</span>
         <span class="section-label">Қарзга товар қўшиш</span>
       </div>
-      <p class="hint-text">Сана ва ким олганини алоҳида киритинг</p>
+      <p class="hint-text">Сана ва кимдан/кимгалигини киритинг (масалан: <code>Алидан гўшт 150000</code> — исм автоматик аниқланади)</p>
       <div class="input-row" style="display:flex;gap:6px;align-items:center">
         <button class="qa-mic-btn" id="debtMicBtn" onclick="toggleDebtVoice()" title="Овозли киритиш"
           style="width:42px;height:42px;border-radius:var(--radius-xs);border:none;background:var(--blue-bg);color:var(--blue);font-size:1.2rem;cursor:pointer;flex-shrink:0">🎤</button>
-        <input id="debtInp" class="field inp-flex" placeholder="Кийим 150000 ёки Мош 10кг (15000) 150000"
+        <input id="debtInp" class="field inp-flex" placeholder="Гўшт 150000 ёки Алидан мош 10кг 150000"
+               oninput="onDebtInputChange()"
                onkeydown="if(event.key==='Enter')addDebt()"/>
         <button class="add-btn" onclick="addDebt()" style="background: var(--blue);">+</button>
       </div>
       <div id="debtVoiceStatus" style="display:none;font-size:.78rem;color:var(--blue);text-align:center;padding:4px 16px;animation:pulse 1s infinite">🎤 Қарз учун гапиряпсиз...</div>
+      <div id="debtWhoAutoHint" class="debt-auto-hint" style="display:none"></div>
       <div class="two-col">
         <input type="date" id="debtDate" class="field"/>
-        <input type="text" id="debtWho" class="field" placeholder="Ким (ихтиёрий)"/>
+        <input type="text" id="debtWho" class="field" placeholder="Ким (автоматик аниқланади)" oninput="onDebtWhoManualInput()"/>
       </div>
       <div id="supplierQuickChips" class="supplier-chips"></div>
     </div>
@@ -717,7 +719,7 @@
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
-<script src="firebase.js?v=5"></script>
-<script src="app.js?v=16"></script>
+<script src="firebase.js?v=6"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
