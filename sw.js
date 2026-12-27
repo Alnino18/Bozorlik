@@ -1,4 +1,4 @@
-const CACHE = "bozorlik-v39";
+const CACHE = "bozorlik-v40";
 
 self.addEventListener("install", event => {
   self.skipWaiting();
@@ -7,9 +7,9 @@ self.addEventListener("install", event => {
       return cache.addAll([
         "./",
         "./index.html",
-        "./style.css?v=12",
+        "./style.css?v=13",
         "./firebase.js?v=7",
-        "./app.js?v=19",
+        "./app.js?v=20",
         "./manifest.json",
         "./icon-192.png",
         "./icon-512.png",

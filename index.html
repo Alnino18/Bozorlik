@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=12"/>
+  <link rel="stylesheet" href="style.css?v=13"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -290,9 +290,18 @@
     </div>
 
     <div class="card">
-      <p class="card-title">📋 Барча қарзлар</p>
+      <p class="card-title" id="debtListTitle">📋 Барча қарзлар</p>
+      <div class="debt-date-filter">
+        <div class="purchase-date-row">
+          <input type="date" id="debtFilterDate" class="field" onchange="onDebtFilterDateChange()" title="Қарзлар санасини танлаш"/>
+          <button type="button" class="date-today-btn" id="debtFilterTodayBtn" onclick="setDebtFilterToday()">Бугун</button>
+          <button type="button" class="date-today-btn debt-filter-all-btn" id="debtFilterAllBtn" onclick="clearDebtFilterDate()" style="display:none">Барчаси</button>
+        </div>
+        <div id="debtDateChips" class="debt-date-chips"></div>
+      </div>
       <div class="debt-summary" id="debtSummary">
-        Жами: <b id="allDebtTotal">0</b> сўм &nbsp;·&nbsp; <span id="allDebtCnt">0</span> та товар
+        <span id="debtSummaryPrefix">Жами:</span> <b id="allDebtTotal">0</b> сўм &nbsp;·&nbsp; <span id="allDebtCnt">0</span> та товар
+        <div id="debtFilterTotalNote" class="debt-filter-note" style="display:none"></div>
       </div>
       
       <div id="allDebtSelectActions" style="display: none; flex-direction:column; gap: 8px; margin-bottom: 12px;">
@@ -310,7 +319,10 @@
         <button type="button" class="debt-tool-btn" onclick="openSuppliersModal()">👥 Сотувчилар</button>
         <button type="button" class="debt-tool-btn" onclick="openDebtPaymentsModal()">📜 Тўловлар тарихи</button>
       </div>
-      <button onclick="sendDebtSummary()" style="width:100%; padding:11px; border:none; border-radius:10px; background:var(--blue); color:#fff; cursor:pointer; font-size:.85rem; font-weight:600; margin-bottom:12px; font-family:inherit;">✈️ Қарзларни Телеграмга юбориш</button>
+      <div class="debt-tg-row">
+        <button type="button" id="sendDebtTgBtn" class="debt-tg-btn" onclick="sendDebtSummary()">✈️ Қарзларни Телеграмга юбориш</button>
+        <button type="button" id="previewDebtTgBtn" class="debt-preview-btn" onclick="openDebtReportModal()" title="Ҳисоботни кўриш ва нусха олиш">👁</button>
+      </div>
 
       <div id="allDebtList" class="item-list"></div>
       <button class="danger-btn" onclick="clearAllDebts()">🗑 Барча қарзларни тозалаш</button>
@@ -734,6 +746,29 @@
   </div>
 </div>
 
+<!-- DEBT REPORT PREVIEW MODAL -->
+<div class="modal-bg" id="debtReportModal" onclick="closeDebtReportModal(event)">
+  <div class="modal-box" style="max-width:480px;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <p class="modal-title" style="margin:0">📋 Қарзлар ҳисоботи (TG)</p>
+      <button type="button" onclick="closeDebtReportModal()" class="calc-close-btn" aria-label="Ёпиш">✕</button>
+    </div>
+    <div class="purchase-date-row" style="margin-bottom:8px">
+      <input type="date" id="debtReportDate" class="field" onchange="onDebtReportDateChange()"/>
+      <button type="button" class="date-today-btn" onclick="setDebtReportDateToday()">Бугун</button>
+    </div>
+    <div class="period-row" style="margin-bottom:10px">
+      <button type="button" class="period-btn active" id="drModeDate" onclick="setDebtReportMode('date')">📋 Шу кун батафсил</button>
+      <button type="button" class="period-btn" id="drModeSummary" onclick="setDebtReportMode('summary')">📊 Қисқача сводка</button>
+    </div>
+    <pre id="debtReportContent" class="report-box" style="margin-bottom:10px;background:var(--bg)"></pre>
+    <div class="modal-btns">
+      <button type="button" class="modal-cancel" onclick="copyDebtReport()">📋 Нусха олиш</button>
+      <button type="button" class="modal-save" onclick="sendDebtReportFromModal()">✈️ TG га юбориш</button>
+    </div>
+  </div>
+</div>
+
 <!-- CONFETTI -->
 <canvas id="confettiCanvas" style="position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9999;display:none"></canvas>
 
@@ -741,6 +776,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="firebase.js?v=7"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>

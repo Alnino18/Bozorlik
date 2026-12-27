@@ -1224,7 +1224,7 @@ function initSwipe() {
   el.addEventListener("touchstart", e => {
     ignore = Boolean(
       document.querySelector(".modal-bg.open") ||
-      (e.target && e.target.closest && e.target.closest(".hist-entry, .quick-chips-scroll, .ai-chips-scroll, .extra-chips, input, textarea, select"))
+      (e.target && e.target.closest && e.target.closest(".hist-entry, .quick-chips-scroll, .ai-chips-scroll, .extra-chips, .debt-date-chips, input, textarea, select"))
     );
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
@@ -1537,12 +1537,105 @@ function addDebt() {
   renderSupplierQuickChips();
   updateStats();
   
-  showToast("✅ Қарз сақланди: " + p.name + (who ? " (" + who + ")" : "") + " - " + fmt(p.totalPrice) + " сўм");
+  const activeFilterDate = getDebtFilterDate();
+  const dateSuffix = (activeFilterDate && activeFilterDate !== date) ? " · " + fmtD(date) : "";
+  showToast("✅ Қарз сақланди: " + p.name + (who ? " (" + who + ")" : "") + " - " + fmt(p.totalPrice) + " сўм" + dateSuffix);
 }
 
 /* ── ALL DEBTS (БАРЧА ҚАРЗЛАР) ── */
 var allDebtsArray = [];
 window.allDebtsArray = allDebtsArray;
+let _debtReportMode = "date";
+
+function getDebtFilterDate() {
+  const el = document.getElementById("debtFilterDate");
+  const val = el ? el.value.trim() : "";
+  return isValidDateStr(val) ? val : "";
+}
+
+function setDebtFilterDate(dateStr) {
+  const el = document.getElementById("debtFilterDate");
+  if (el) el.value = isValidDateStr(dateStr) ? dateStr : "";
+  renderAllDebts();
+}
+
+function onDebtFilterDateChange() {
+  const el = document.getElementById("debtFilterDate");
+  if (el) {
+    const val = el.value.trim();
+    if (val && !isValidDateStr(val)) {
+      showToast("⚠️ Сана формати нотўғри");
+      el.value = "";
+    }
+  }
+  renderAllDebts();
+}
+
+function setDebtFilterToday() {
+  setDebtFilterDate(today());
+}
+
+function clearDebtFilterDate() {
+  setDebtFilterDate("");
+}
+
+function renderDebtDateChips(selectedDate) {
+  const chipsEl = document.getElementById("debtDateChips");
+  if (!chipsEl) return;
+  if (!allDebtsArray.length && !selectedDate) {
+    chipsEl.innerHTML = "";
+    return;
+  }
+  const counts = {};
+  allDebtsArray.forEach(d => {
+    if (d && isValidDateStr(d.date)) {
+      counts[d.date] = (counts[d.date] || 0) + 1;
+    }
+  });
+  let dates = Object.keys(counts).sort((a, b) => b.localeCompare(a)).slice(0, 10);
+  if (selectedDate && !dates.includes(selectedDate)) {
+    dates.push(selectedDate);
+  }
+  const allBtn = `<button type="button" class="debt-date-chip${!selectedDate ? " active" : ""}" onclick="clearDebtFilterDate()">Барчаси (${allDebtsArray.length})</button>`;
+  const dateBtns = dates.map(dt => {
+    const safeDt = esc(dt).replace(/"/g, "&quot;");
+    const active = selectedDate === dt ? " active" : "";
+    return `<button type="button" class="debt-date-chip${active}" data-date="${safeDt}" onclick="setDebtFilterDate(this.dataset.date)">📅 ${fmtD(dt)} (${counts[dt] || 0})</button>`;
+  }).join("");
+  chipsEl.innerHTML = allBtn + dateBtns;
+}
+
+function updateDebtFilterUI(selectedDate, filteredCount, allTotal) {
+  const titleEl = document.getElementById("debtListTitle");
+  if (titleEl) {
+    titleEl.textContent = selectedDate
+      ? "📋 Қарзлар · " + fmtD(selectedDate)
+      : "📋 Барча қарзлар";
+  }
+  const allBtn = document.getElementById("debtFilterAllBtn");
+  if (allBtn) allBtn.style.display = selectedDate ? "" : "none";
+  const todayBtn = document.getElementById("debtFilterTodayBtn");
+  if (todayBtn) todayBtn.style.display = (selectedDate === today()) ? "none" : "";
+  const prefixEl = document.getElementById("debtSummaryPrefix");
+  if (prefixEl) {
+    prefixEl.textContent = selectedDate ? "📅 " + fmtD(selectedDate) + ":" : "Жами:";
+  }
+  const noteEl = document.getElementById("debtFilterTotalNote");
+  if (noteEl) {
+    if (selectedDate) {
+      noteEl.textContent = "Умумий фаол қарз: " + fmt(allTotal) + " сўм (" + allDebtsArray.length + " та)";
+      noteEl.style.display = "block";
+    } else {
+      noteEl.style.display = "none";
+    }
+  }
+  const sendBtn = document.getElementById("sendDebtTgBtn");
+  if (sendBtn) {
+    sendBtn.textContent = selectedDate
+      ? "✈️ " + fmtD(selectedDate) + " қарзларини TG га юбориш"
+      : "✈️ Қарзларни Телеграмга юбориш";
+  }
+}
 
 function loadAllDebts() {
   allDebtsArray = safeGetJSON("bz_debts", []);
@@ -1557,18 +1650,31 @@ function saveAllDebtsToStorage() {
 function renderAllDebts() {
   loadAllDebts();
   const list = document.getElementById("allDebtList");
-  const tot  = allDebtsArray.reduce((s,d)=>s+(d.totalPrice||0),0);
-  document.getElementById("allDebtTotal").textContent = fmt(tot);
-  document.getElementById("allDebtCnt").textContent   = allDebtsArray.length;
-  
-  if (!allDebtsArray.length) { 
-    list.innerHTML = `<div class="empty-state"><span class="empty-icon">📋</span>Ҳали қарз йўқ</div>`;
-    document.getElementById("allDebtSelectActions").style.display = "none";
-    return; 
+  const selectedDate = getDebtFilterDate();
+  const allTotal = allDebtsArray.reduce((s, d) => s + (d.totalPrice || 0), 0);
+  const indexed = allDebtsArray.map((d, originalIdx) => ({ d, originalIdx }));
+  const filtered = selectedDate
+    ? indexed.filter(x => x.d && x.d.date === selectedDate)
+    : indexed;
+  const shownTotal = filtered.reduce((s, x) => s + (x.d.totalPrice || 0), 0);
+
+  document.getElementById("allDebtTotal").textContent = fmt(shownTotal);
+  document.getElementById("allDebtCnt").textContent   = filtered.length;
+  updateDebtFilterUI(selectedDate, filtered.length, allTotal);
+  renderDebtDateChips(selectedDate);
+
+  const selAct = document.getElementById("allDebtSelectActions");
+  if (!filtered.length) {
+    const emptyMsg = selectedDate
+      ? fmtD(selectedDate) + " санасида қарз топилмади"
+      : "Ҳали қарз йўқ";
+    list.innerHTML = `<div class="empty-state"><span class="empty-icon">📋</span>${esc(emptyMsg)}</div>`;
+    if (selAct) selAct.style.display = "none";
+    updateAllDebtSelectAll();
+    return;
   }
-  
-  list.innerHTML = [...allDebtsArray].reverse().map((d, idx) => {
-    const originalIdx = allDebtsArray.length - 1 - idx;
+
+  list.innerHTML = [...filtered].reverse().map(({ d, originalIdx }) => {
     const origAmt = d.originalAmount || (d.totalPrice + (d.paidAmount || 0));
     const paidBadge = d.paidAmount > 0
       ? `<div class="debt-progress">Тўланди: ${fmt(d.paidAmount)} / ${fmt(origAmt)} сўм</div>`
@@ -1591,8 +1697,8 @@ function renderAllDebts() {
       </div>
     </div>`;
   }).join("");
-  
-  document.getElementById("allDebtSelectActions").style.display = "flex";
+
+  if (selAct) selAct.style.display = "flex";
   updateAllDebtSelectAll();
 }
 
@@ -1724,8 +1830,8 @@ function updateAllDebtSelectAll() {
   }
 }
 
-function buildDebtSummaryReport() {
-  const t = today();
+function buildDebtSummaryReport(targetDate) {
+  const t = isValidDateStr(targetDate) ? targetDate : today();
   const hist = safeGetJSON("bz_history", []);
   const spendToday = hist.filter(e => e.date === t)
     .reduce((s,e) => s + entryTotalSpent(e), 0);
@@ -1747,11 +1853,158 @@ function buildDebtSummaryReport() {
   return r;
 }
 
-function sendDebtSummary() {
+function buildDateDebtsReport(targetDate, allowEmpty = false) {
+  const d = isValidDateStr(targetDate) ? targetDate : today();
+  const allDebts = safeGetJSON("bz_debts", []);
+  const dayDebts = allDebts.filter(x => x && x.date === d);
+  const allTotal = allDebts.reduce((s, x) => s + (x.totalPrice || 0), 0);
+
+  if (!dayDebts.length) {
+    if (!allowEmpty) return null;
+    let emptyTxt = `📋 ҚАРЗЛАР ҲИСОБОТИ · ${fmtD(d)}\n`;
+    emptyTxt += `${"─".repeat(26)}\n`;
+    emptyTxt += `Бу санада фаол қарз топилмади.\n`;
+    emptyTxt += `${"─".repeat(26)}\n`;
+    emptyTxt += `💰 Умумий фаол қарз: ${fmt(allTotal)} сўм`;
+    return emptyTxt;
+  }
+
+  const groupOrder = [];
+  const groups = {};
+  dayDebts.forEach(it => {
+    const rawWho = (it.who || "").trim();
+    const key = rawWho ? bzCanonicalName(rawWho) : "__unknown__";
+    if (!groups[key]) {
+      groups[key] = { name: rawWho || "Номаълум", items: [] };
+      groupOrder.push(key);
+    }
+    groups[key].items.push(it);
+  });
+
+  let r = `📋 ҚАРЗЛАР ҲИСОБОТИ · ${fmtD(d)}\n`;
+  r += `${"─".repeat(26)}\n`;
+  groupOrder.forEach(key => {
+    const g = groups[key];
+    r += `👤 ${g.name}:\n`;
+    let groupSum = 0;
+    g.items.forEach(it => {
+      const amt = it.totalPrice || 0;
+      groupSum += amt;
+      r += `• ${it.name}`;
+      if (it.kg) r += ` ${formatQty(it)}`;
+      if (it.unitPrice) r += ` (${fmt(it.unitPrice)})`;
+      r += ` — ${fmt(amt)} сўм`;
+      if (it.market) r += ` · ${it.market}`;
+      if (it.paidAmount > 0) r += ` (тўланди: ${fmt(it.paidAmount)})`;
+      r += `\n`;
+    });
+    if (g.items.length > 1) {
+      r += `  └ Жами: ${fmt(groupSum)} сўм\n`;
+    }
+    r += `\n`;
+  });
+
+  const dayTotal = dayDebts.reduce((s, x) => s + (x.totalPrice || 0), 0);
+  const otherTotal = allTotal - dayTotal;
+  r += `${"─".repeat(26)}\n`;
+  r += `📌 ${fmtD(d)} жами қарз: ${fmt(dayTotal)} сўм (${dayDebts.length} та)`;
+  if (otherTotal > 0) {
+    r += `\n📋 Бошқа саналардаги қарз: ${fmt(otherTotal)} сўм`;
+    r += `\n💰 Умумий фаол қарз: ${fmt(allTotal)} сўм`;
+  }
+  return r;
+}
+
+async function sendDateDebtsToTG(targetDate) {
+  const d = isValidDateStr(targetDate) ? targetDate : today();
   const cfg = getTG();
-  if (!cfg.token || !cfg.chatId) { showToast("⚠️ TG уланмаган"); return; }
-  const r = buildDebtSummaryReport();
-  sendTG(r);
+  if (!cfg.token || !cfg.chatId) { showToast("⚠️ TG уланмаган"); return false; }
+  const r = buildDateDebtsReport(d, false);
+  if (!r) { showToast("⚠️ " + fmtD(d) + " санасида қарз топилмади"); return false; }
+  return await sendTGText(r, "✈️ " + fmtD(d) + " қарзлари Телеграмга юборилди!");
+}
+
+async function sendDebtSummary() {
+  const selectedDate = getDebtFilterDate();
+  if (selectedDate) {
+    return await sendDateDebtsToTG(selectedDate);
+  }
+  const cfg = getTG();
+  if (!cfg.token || !cfg.chatId) { showToast("⚠️ TG уланмаган"); return false; }
+  const r = buildDebtSummaryReport(today());
+  return await sendTGText(r, "✈️ Қарзлар ҳисоботи Телеграмга юборилди!");
+}
+
+function openDebtReportModal(dateStr) {
+  const dateEl = document.getElementById("debtReportDate");
+  if (dateEl) dateEl.value = isValidDateStr(dateStr) ? dateStr : (getDebtFilterDate() || today());
+  _debtReportMode = "date";
+  setDebtReportMode("date");
+  const m = document.getElementById("debtReportModal");
+  if (m) m.classList.add("open");
+}
+
+function closeDebtReportModal(e) {
+  if (!e || e.target === document.getElementById("debtReportModal")) {
+    const m = document.getElementById("debtReportModal");
+    if (m) m.classList.remove("open");
+  }
+}
+
+function onDebtReportDateChange() {
+  const dateEl = document.getElementById("debtReportDate");
+  if (dateEl && !isValidDateStr(dateEl.value)) {
+    dateEl.value = today();
+  }
+  renderDebtReportModal();
+}
+
+function setDebtReportDateToday() {
+  const dateEl = document.getElementById("debtReportDate");
+  if (dateEl) dateEl.value = today();
+  renderDebtReportModal();
+}
+
+function setDebtReportMode(mode) {
+  _debtReportMode = mode === "summary" ? "summary" : "date";
+  const bDate = document.getElementById("drModeDate");
+  const bSum = document.getElementById("drModeSummary");
+  if (bDate) bDate.classList.toggle("active", _debtReportMode === "date");
+  if (bSum) bSum.classList.toggle("active", _debtReportMode === "summary");
+  renderDebtReportModal();
+}
+
+function renderDebtReportModal() {
+  const dateEl = document.getElementById("debtReportDate");
+  const d = dateEl && isValidDateStr(dateEl.value) ? dateEl.value : today();
+  const contentEl = document.getElementById("debtReportContent");
+  if (contentEl) {
+    contentEl.textContent = _debtReportMode === "summary"
+      ? buildDebtSummaryReport(d)
+      : buildDateDebtsReport(d, true);
+  }
+}
+
+function copyDebtReport() {
+  const el = document.getElementById("debtReportContent");
+  const txt = el ? el.textContent : "";
+  if (!txt) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => showToast("📋 Қарз ҳисоботи нусха олинди")).catch(() => bzCopyFallback(txt));
+  } else {
+    bzCopyFallback(txt);
+  }
+}
+
+async function sendDebtReportFromModal() {
+  const dateEl = document.getElementById("debtReportDate");
+  const d = dateEl && isValidDateStr(dateEl.value) ? dateEl.value : today();
+  if (_debtReportMode === "summary") {
+    const cfg = getTG();
+    if (!cfg.token || !cfg.chatId) { showToast("⚠️ TG уланмаган"); return false; }
+    return await sendTGText(buildDebtSummaryReport(d), "✈️ " + fmtD(d) + " сводкаси Телеграмга юборилди!");
+  }
+  return await sendDateDebtsToTG(d);
 }
 
 function clearAllDebts() {
@@ -4323,8 +4576,34 @@ async function bzProcessAiAgent(query) {
     return "📑 <b>Молиявий ҳисобот экспорт ойнаси очилди!</b><br>Ушбу ойнадан харажатлар ва қарзларни PDF ёки Excel (CSV) форматида юклаб олишингиз мумкин.";
   }
 
-  // 8. QARZLAR TAHLILI (aniq shaxs, bugungi qarz yoki hammasi — umumiy "bugun"dan oldin!)
+  // 8. QARZLAR TAHLILI (TG yuborish, aniq shaxs, bugungi qarz, tanlangan sana yoki hammasi — umumiy "bugun"dan oldin!)
   if (/qarz|қарз|kimda|кимда|qarzdor/i.test(q)) {
+    if (/tg|telegram|телеграм|yubor|юбор|jo'?nat|жўнат/i.test(q)) {
+      const hint = bzAiParseDateHint(q);
+      const activeFilter = getDebtFilterDate();
+      const targetDate = hint ? hint.date : activeFilter;
+      const cfg = getTG();
+      if (!cfg.token || !cfg.chatId) {
+        return "⚠️ Telegram ulanmagan. Yuqoridagi <b>TG</b> tugmasi orqali token va Chat ID kiriting.";
+      }
+      if (targetDate) {
+        const rep = buildDateDebtsReport(targetDate, false);
+        if (!rep) {
+          return `📅 <b>${fmtD(targetDate)}</b> sanasida faol qarz topilmadi, shuning uchun Telegramga yuborilmadi.`;
+        }
+        const ok = await sendTGText(rep, "✈️ " + fmtD(targetDate) + " қарзлари Телеграмга юборилди!");
+        if (!ok) {
+          return `⚠️ <b>${fmtD(targetDate)}</b> qarzlarini Telegramga yuborib bo'lmadi.`;
+        }
+        return `✈️ <b>${fmtD(targetDate)}</b> qarzlari Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
+      }
+      const rep = buildDebtSummaryReport(today());
+      const ok = await sendTGText(rep, "✈️ Қарзлар ҳисоботи Телеграмга юборилди!");
+      if (!ok) {
+        return "⚠️ Qarzlar hisobotini Telegramga yuborib bo'lmadi.";
+      }
+      return `✈️ Qarzlar hisoboti Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
+    }
     if (!debts.length) return "🎉 Ajoyib! Hozirda hech qanday qarzdorlik mavjud emas.";
     const cQ = bzCanonicalName(q);
     const uniqueDebtors = [...new Set(debts.map(d => (d.who || "").trim()).filter(Boolean))];
@@ -4341,7 +4620,15 @@ async function bzProcessAiAgent(query) {
     if (/bugun|бугун/i.test(q)) {
       const todayDebts = debts.filter(d => d.date === t);
       const tSum = todayDebts.reduce((s, d) => s + (d.totalPrice || 0), 0);
-      return `<b>📋 Bugungi qarzlar:</b><br>• Bugun yozilgan: <b>${fmt(tSum)} сўм</b> (${todayDebts.length} ta)<br>• Eski qarzlar: <b>${fmt(totalDebt - tSum)} сўм</b><br>• Jami faol qarz: <b style="color:var(--red)">${fmt(totalDebt)} сўм</b>`;
+      return `<b>📋 Bugungi qarzlar:</b><br>• Bugun yozilgan: <b>${fmt(tSum)} сўм</b> (${todayDebts.length} ta)<br>• Eski qarzlar: <b>${fmt(totalDebt - tSum)} сўм</b><br>• Jami faol qarz: <b style="color:var(--red)">${fmt(totalDebt)} сўм</b><br><button type="button" class="ai-inline-btn" onclick="bzAiQuickPrompt('Bugungi qarzlarni Telegramga yubor')">✈️ Bugungi qarzlarni TG ga yuborish</button>`;
+    }
+    const dateHint = bzAiParseDateHint(q);
+    if (dateHint && dateHint.date !== t) {
+      const dDebts = debts.filter(d => d.date === dateHint.date);
+      if (!dDebts.length) return `📅 <b>${esc(dateHint.label)}</b> sanasida faol qarz topilmadi.`;
+      const dSum = dDebts.reduce((s, d) => s + (d.totalPrice || 0), 0);
+      const rows = dDebts.slice(0, 8).map(d => `• ${esc(d.name)}${d.kg ? " " + esc(formatQty(d)) : ""} — ${fmt(d.totalPrice)} сўм${d.who ? " (👤 " + esc(d.who) + ")" : ""}`).join("<br>");
+      return `<b>📋 ${esc(dateHint.label)} qarzlari (${dDebts.length} ta):</b><br>• Jami: <b style="color:var(--red)">${fmt(dSum)} сўм</b><br><br>${rows}<br><button type="button" class="ai-inline-btn" onclick="bzAiQuickPrompt('${dateHint.date} qarzlarini Telegramga yubor')">✈️ TG ga yuborish</button>`;
     }
     const whoMap = {};
     debts.forEach(d => {
@@ -4696,9 +4983,9 @@ function buildReportData(days) {
   };
 }
 
-async function sendTGText(text) {
+async function sendTGText(text, successMsg) {
   const cfg = getTG();
-  if (!cfg.token || !cfg.chatId) { showToast("⚠️ Телеграм улаш керак"); return; }
+  if (!cfg.token || !cfg.chatId) { showToast("⚠️ Телеграм улаш керак"); return false; }
   try {
     const res = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
       method: "POST",
@@ -4706,10 +4993,15 @@ async function sendTGText(text) {
       body: JSON.stringify({ chat_id: cfg.chatId, text })
     });
     const data = await res.json();
-    if (data && data.ok) showToast("✈️ Ҳисобот Телеграмга юборилди!");
-    else showToast("⚠️ TG: " + (data?.description || "Хатолик"));
+    if (data && data.ok) {
+      showToast(successMsg || "✈️ Ҳисобот Телеграмга юборилди!");
+      return true;
+    }
+    showToast("⚠️ TG: " + (data?.description || "Хатолик"));
+    return false;
   } catch(e) {
     showToast("❌ Хатолик: " + e.message);
+    return false;
   }
 }
 

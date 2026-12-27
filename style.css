@@ -394,6 +394,65 @@ body.dark .extra-chip { background: #2c2c2e; }
 }
 body.dark .debt-tool-btn { background: #2c2c2e; }
 .debt-tool-btn:active { background: var(--blue-bg); color: var(--blue); }
+.debt-date-filter { margin-bottom: 10px; }
+.debt-filter-all-btn { background: var(--purple-bg); color: var(--purple); }
+.debt-date-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.debt-date-chips::-webkit-scrollbar { display: none; }
+.debt-date-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text2);
+  font-size: .74rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all .15s;
+}
+body.dark .debt-date-chip { background: #2c2c2e; }
+.debt-date-chip.active { background: var(--purple); color: #fff; border-color: var(--purple); }
+.debt-filter-note { margin-top: 4px; font-size: .74rem; font-weight: 500; opacity: .85; }
+.debt-tg-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.debt-tg-btn {
+  flex: 1;
+  padding: 11px 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--blue);
+  color: #fff;
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 600;
+  font-family: inherit;
+  transition: opacity .1s;
+}
+.debt-tg-btn:active { opacity: .75; }
+.debt-preview-btn {
+  width: 44px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity .1s;
+}
+body.dark .debt-preview-btn { background: #2c2c2e; }
+.debt-preview-btn:active { opacity: .7; }
 .supplier-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .supplier-chip {
   padding: 5px 10px;
@@ -1460,7 +1519,7 @@ body.dark .calc-act-btn.copy-btn {
     margin: 0 !important;
     padding: 0 !important;
   }
-  header, .bottom-nav, #splash, .h-actions, .filter-row, .modal-btns, .ai-pill, #toast, #aiAgentModal, #tgModal, #quickModal, #editModal, #receiptModal, #cameraAiModal, #calcModal, #cashInModal, #debtPayModal, #debtPaymentsModal, #suppliersModal, #sverkaModal, main, .quick-chips-wrapper, .dashboard-widget {
+  header, .bottom-nav, #splash, .h-actions, .filter-row, .modal-btns, .ai-pill, #toast, #aiAgentModal, #tgModal, #quickModal, #editModal, #receiptModal, #cameraAiModal, #calcModal, #cashInModal, #debtPayModal, #debtPaymentsModal, #suppliersModal, #sverkaModal, #debtReportModal, main, .quick-chips-wrapper, .dashboard-widget {
     display: none !important;
   }
   .modal-bg#reportModal {
