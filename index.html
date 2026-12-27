@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
   <title>BOZORLIK</title>
-  <link rel="stylesheet" href="style.css?v=11"/>
+  <link rel="stylesheet" href="style.css?v=12"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="apple-touch-icon" href="icon-192.png"/>
   <link rel="apple-touch-startup-image" href="splash.png"/>
@@ -536,25 +536,46 @@
         <span style="font-size:1.4rem">🤖</span>
         <div>
           <div style="font-weight:700;font-size:.95rem;color:var(--text)">Bozorlik AI Agenti</div>
-          <div style="font-size:.7rem;color:var(--green)">● Aqlli yordamchi faol</div>
+          <div id="aiStatusSubtitle" style="font-size:.7rem;color:var(--green)">● Oflayn aqlli yordamchi faol</div>
         </div>
       </div>
-      <button onclick="closeAiAgentModal()" style="border:none;background:var(--bg);border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:1rem;color:var(--text)">✕</button>
+      <div class="ai-head-actions">
+        <button type="button" class="ai-icon-btn" onclick="toggleAiSettings()" title="AI sozlamalari">⚙️</button>
+        <button type="button" class="ai-icon-btn" onclick="bzClearAiChat()" title="Chatni tozalash">🗑</button>
+        <button type="button" class="ai-icon-btn" onclick="closeAiAgentModal()" title="Yopish">✕</button>
+      </div>
+    </div>
+
+    <div id="aiSettingsPanel" class="ai-settings-panel" style="display:none">
+      <div style="font-size:.74rem;color:var(--text2);font-weight:600">🔑 Tashqi AI (Claude) API kaliti (ixtiyoriy):</div>
+      <div style="display:flex;gap:6px">
+        <input type="password" id="aiApiKeyInp" class="field" placeholder="sk-ant-..." style="margin-bottom:0;flex:1;font-size:.82rem"/>
+        <button type="button" class="modal-save" style="padding:8px 12px;font-size:.78rem" onclick="saveAiApiKey()">💾 Saqlash</button>
+        <button type="button" class="modal-cancel" style="padding:8px 10px;font-size:.78rem;color:var(--red)" onclick="clearAiApiKey()">🗑</button>
+      </div>
     </div>
 
     <!-- Quick prompt chips -->
     <div class="ai-chips-scroll">
-      <button class="ai-chip" onclick="bzAiQuickPrompt('Bugungi xarajatlar va kassa holatini xulosa qil')">📊 Bugungi holat</button>
-      <button class="ai-chip" onclick="bzAiQuickPrompt('Qarzlarim qancha va kimlarda bor?')">📋 Qarzlar tahlili</button>
-      <button class="ai-chip" onclick="bzAiQuickPrompt('Qaysi bozordan ko\'proq xarid qildim?')">📍 Bozorlar tahlili</button>
-      <button class="ai-chip" onclick="bzAiQuickPrompt('Keyingi safar nima sotib olishim kerak?')">💡 Xarid tavsiyalari</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Bugungi holat')">📊 Bugungi holat</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Bugungi sverka')">📑 Sverka</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Qarzlarim qancha va kimlarda bor?')">📋 Qarzlar</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Zakazlarim qancha?')">📝 Zakazlar</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Shu hafta qancha sarfladim?')">📅 Shu hafta</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Qaysi bozordan ko\'proq xarid qildim?')">📍 Bozorlar</button>
+      <button type="button" class="ai-chip" onclick="bzAiQuickPrompt('Keyingi safar nima sotib olishim kerak?')">💡 Tavsiyalar</button>
     </div>
 
     <!-- Chat feed -->
     <div class="ai-chat-feed" id="aiChatFeed">
       <div class="ai-msg bot">
-        Salom! Men sizning <b>Bozorlik AI Agenti</b>zman 🤖.<br/>
-        Men xaridlaringiz, qarzlar va kassani tahlil qilaman, savollarga javob beraman yoki to'g'ridan-to'g'ri buyruqlaringizni bajaraman (masalan: <i>"Naqdga Go'sht 120000 qo'sh"</i> yoki <i>"Aliga 50000 qarz yoz"</i>).
+        Salom! Men <b>Bozorlik AI Agenti</b>man 🤖.<br/>
+        Tsex xaridlari bo'yicha buyruq yoki savol bering:<br/>
+        • <i>"Rahbardan 2 million kassa qo'sh"</i><br/>
+        • <i>"Zakazga un 5qop, piyoz 30kg qo'sh"</i><br/>
+        • <i>"Go'sht 5kg 500000, yo'l kira 30000 qo'sh"</i><br/>
+        • <i>"Aliga 50000 qarz yoz"</i> / <i>"Ali akaga 200000 qarz to'ladim"</i><br/>
+        • <i>"Bugungi sverka"</i> / <i>"Go'sht necha pul edi?"</i>
       </div>
     </div>
 
@@ -720,6 +741,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="firebase.js?v=7"></script>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

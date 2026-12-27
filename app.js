@@ -3841,10 +3841,69 @@ function stopDebtVoice() {
 let aiVoiceActive = false;
 let aiRecognition = null;
 
+function bzUpdateAiStatusBadge() {
+  const sub = document.getElementById("aiStatusSubtitle");
+  if (!sub) return;
+  const hasKey = Boolean(localStorage.getItem("bz_ai_key"));
+  sub.textContent = hasKey ? "● Oflayn + Claude AI faol" : "● Oflayn aqlli yordamchi faol";
+}
+
+function toggleAiSettings() {
+  const panel = document.getElementById("aiSettingsPanel");
+  if (!panel) return;
+  const open = panel.style.display !== "none";
+  panel.style.display = open ? "none" : "flex";
+  if (!open) {
+    const keyInp = document.getElementById("aiApiKeyInp");
+    if (keyInp) keyInp.value = localStorage.getItem("bz_ai_key") || "";
+  }
+}
+
+function saveAiApiKey() {
+  const keyInp = document.getElementById("aiApiKeyInp");
+  const val = keyInp ? keyInp.value.trim() : "";
+  if (val) {
+    localStorage.setItem("bz_ai_key", val);
+    showToast("✅ API kalit saqlandi");
+  } else {
+    localStorage.removeItem("bz_ai_key");
+    showToast("🗑️ API kalit o'chirildi");
+  }
+  const panel = document.getElementById("aiSettingsPanel");
+  if (panel) panel.style.display = "none";
+  bzUpdateAiStatusBadge();
+}
+
+function clearAiApiKey() {
+  localStorage.removeItem("bz_ai_key");
+  const keyInp = document.getElementById("aiApiKeyInp");
+  if (keyInp) keyInp.value = "";
+  const panel = document.getElementById("aiSettingsPanel");
+  if (panel) panel.style.display = "none";
+  bzUpdateAiStatusBadge();
+  showToast("🗑️ API kalit o'chirildi");
+}
+
+function bzClearAiChat() {
+  const feed = document.getElementById("aiChatFeed");
+  if (!feed) return;
+  feed.innerHTML = `<div class="ai-msg bot">
+    Salom! Men <b>Bozorlik AI Agenti</b>man 🤖.<br/>
+    Tsex xaridlari bo'yicha buyruq yoki savol bering:<br/>
+    • <i>"Rahbardan 2 million kassa qo'sh"</i><br/>
+    • <i>"Zakazga un 5qop, piyoz 30kg qo'sh"</i><br/>
+    • <i>"Go'sht 5kg 500000, yo'l kira 30000 qo'sh"</i><br/>
+    • <i>"Aliga 50000 qarz yoz"</i> / <i>"Ali akaga 200000 qarz to'ladim"</i><br/>
+    • <i>"Bugungi sverka"</i> / <i>"Go'sht necha pul edi?"</i>
+  </div>`;
+  showToast("🗑️ Chat tozalandi");
+}
+
 function openAiAgentModal() {
   const m = document.getElementById("aiAgentModal");
   if (m) {
     m.classList.add("open");
+    bzUpdateAiStatusBadge();
     setTimeout(() => {
       const inp = document.getElementById("aiInput");
       if (inp) inp.focus();
@@ -3941,7 +4000,7 @@ function startAiVoice() {
     bzSendAiMessage();
   };
 
-  aiRecognition.onerror = () => stopAiVoice();
+  aiRecognition.onerror = () => { stopAiVoice(); showToast("⚠️ Овоз танилмади, қайта уриниб кўринг"); };
   aiRecognition.onend   = () => stopAiVoice();
   aiRecognition.start();
 }
@@ -3956,57 +4015,254 @@ function stopAiVoice() {
   if (btn) { btn.textContent = "🎤"; btn.style.background = ""; btn.style.color = "var(--blue)"; }
 }
 
+/* AI NLP yordamchilari */
+function bzAiExpandNumbers(str) {
+  if (!str) return "";
+  let s = String(str);
+  s = s.replace(/(\d+(?:[.,]\d+)?)\s*(?:million|миллион|mln|млн)\b/gi, (_, n) => String(Math.round(parseFloat(n.replace(",", ".")) * 1000000)));
+  s = s.replace(/(\d+(?:[.,]\d+)?)\s*(?:ming|минг)\b/gi, (_, n) => String(Math.round(parseFloat(n.replace(",", ".")) * 1000)));
+  s = s.replace(/\b(?:million|миллион|mln|млн)\b/gi, "1000000");
+  return s;
+}
+function bzIsExtraExpenseLabel(name) {
+  return /yo'?l\s*kira|йўл\s*кира|taksi|такси|dostavka|доставка|arava|арава|yukchi|юкчи|paket|пакет|benzin|бензин|proezd|проезд|\bkira\b|\bкира\b/i.test(String(name || ""));
+}
+function bzAiParseDateHint(q) {
+  const mIso = q.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (mIso && isValidDateStr(mIso[1])) return { date: mIso[1], label: fmtD(mIso[1]) };
+  const mDot = q.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/);
+  if (mDot) {
+    const iso = `${mDot[3]}-${String(mDot[2]).padStart(2, "0")}-${String(mDot[1]).padStart(2, "0")}`;
+    if (isValidDateStr(iso)) return { date: iso, label: fmtD(iso) };
+  }
+  if (/kecha|кеча/i.test(q)) {
+    const now = new Date();
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const ds = toLocalDateStr(yest);
+    return { date: ds, label: "Kecha (" + fmtD(ds) + ")" };
+  }
+  if (/bugun|бугун/i.test(q)) {
+    const ds = today();
+    return { date: ds, label: "Bugun (" + fmtD(ds) + ")" };
+  }
+  return null;
+}
+
 /* AI Agentning ichki tahliliy va boshqaruv mexanizmi */
 async function bzProcessAiAgent(query) {
-  const q = query.toLowerCase().trim();
+  const expanded = bzAiExpandNumbers(query).trim();
+  const q = expanded.toLowerCase();
   const hist = safeGetJSON("bz_history", []);
   const debts = safeGetJSON("bz_debts", []);
   const cashBal = typeof getCashBalance === "function" ? getCashBalance() : 0;
   const cardBal = typeof getCardBalance === "function" ? getCardBalance() : 0;
   const t = today();
 
-  // 1. BUYRUQ: Tovar qo'shish (barcha xaridlar kassa/savatchaga qo'shiladi)
-  if (!/qarz|қарз/i.test(q) && /qo'?sh|қўш|yoz|ёз|olindi|олинди|oldi|олди|плюс|\+/i.test(q)) {
-    const clean = q.replace(/naqdga|нақдга|kartaga|картага|naqd|нақд|karta|карта|qo'?shildi|қўшилди|qo'?sh|қўш|yozildi|ёзилди|yozib\s*qo'?y|ёзиб\s*қўй|yoz|ёз|ёзинг|olindi|олинди|олдин|oldi|олди|плюс|\+|qil/gi, "").trim();
-    const p = parse(clean);
-    if (p) {
-      p.seq = itemSeq++;
-      p.market = getMarket();
-      p.date = getPurchaseDate();
-      cashItems.push(p);
-      renderCash();
+  // 1. SVERKA: Ko'rsatish yoki Telegramga yuborish
+  if (/sverka|сверка|kunlik\s+hisobot|кунлик\s+ҳисобот/i.test(q)) {
+    const hint = bzAiParseDateHint(q);
+    const targetDate = hint ? hint.date : getPurchaseDate();
+    const rep = buildSverkaReport(targetDate);
+    if (/tg|telegram|телеграм|yubor|юбор|jo'?nat|жўнат/i.test(q)) {
+      const cfg = getTG();
+      if (!cfg.token || !cfg.chatId) {
+        return "⚠️ Telegram ulanmagan. Yuqoridagi <b>TG</b> tugmasi orqali token va Chat ID kiriting.";
+      }
+      await sendTGText(rep);
+      return `✈️ <b>${fmtD(targetDate)}</b> sverkasi Telegramga yuborildi!<pre style="white-space:pre-wrap;font-size:.76rem;margin-top:6px;font-family:inherit">${esc(rep)}</pre>`;
+    }
+    return `<pre style="white-space:pre-wrap;font-size:.78rem;margin:0;font-family:inherit">${esc(rep)}</pre><button type="button" class="ai-inline-btn" onclick="bzAiQuickPrompt('Sverkani Telegramga yubor')">✈️ TG ga yuborish</button>`;
+  }
+
+  // 2. ZAKAZLAR: Qo'shish yoki ko'rish
+  if (/zakaz|заказ|buyurtma|буюртма|ro'?yxat|рўйхат/i.test(q)) {
+    if (/(?:^|[\s,])(?:qo'?sh(?:ib\s*qo'?y|ildi)?|қўш(?:иб\s*қўй|илди)?|yoz(?:ib\s*qo'?y|ildi|ing)?|ёз(?:иб\s*қўй|илди|инг)?|kirit(?:ing)?|кирит(?:инг)?|\+)(?=[\s,]|$)/i.test(q)) {
+      const clean = expanded
+        .replace(/(?:^|[\s,])(?:zakazga|заказга|buyurtmaga|буюртмага|ro'?yxatga|рўйхатга|zakazlar|заказлар|zakaz|заказ|buyurtma|буюртма|ro'?yxat|рўйхат|qo'?shib\s*qo'?y|қўшиб\s*қўй|qo'?sh|қўш|yozib\s*qo'?y|ёзиб\s*қўй|yoz|ёз|kirit|кирит|\+)(?=[\s,;]|$)/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const parts = clean.split(/[,\n;]+/).map(s => s.trim()).filter(s => s.length >= 2);
+      if (parts.length) {
+        const orders = getOrders();
+        parts.forEach(txt => {
+          orders.push({ id: bzNextId(), text: txt, done: false, boughtPrice: null, createdAt: getPurchaseDate() });
+        });
+        saveOrders(orders);
+        renderOrders();
+        bzHaptic("success");
+        return `📝 Zakaz ro'yxatiga <b>${parts.length} ta</b> mahsulot qo'shildi:<br>${parts.map(p => "• " + esc(p)).join("<br>")}`;
+      }
+    }
+    const orders = getOrders();
+    if (!orders.length) return "📝 Zakaz ro'yxati hozircha bo'sh. <i>\"Zakazga un 5qop, piyoz 30kg qo'sh\"</i> deb yozing.";
+    const pending = orders.filter(o => !o.done);
+    const done = orders.filter(o => o.done);
+    let html = `<b>📝 Zakazlar (${done.length}/${orders.length} bajarilgan):</b><br><br>`;
+    if (pending.length) html += `<b>Olinmagan:</b><br>` + pending.map(o => `• ⬜ ${esc(o.text)}`).join("<br>") + "<br>";
+    if (done.length) html += `<br><b>Olingan:</b><br>` + done.slice(0, 8).map(o => `• ✅ ${esc(o.text)}${o.boughtPrice ? " — " + fmt(o.boughtPrice) + " сўм" : ""}`).join("<br>");
+    return html;
+  }
+
+  // 3. KASSAGA KIRIM
+  if (/kassa|касса|kirim|кирим/i.test(q) && /qo'?sh|қўш|kirit|кирит|oldim|олдим|olindi|олинди|berdi|берди|tushdi|тушди|\+/i.test(q)) {
+    const amtMatch = expanded.replace(/(\d)\s+(?=\d{3}\b)/g, "$1").match(/\b(\d{3,})\b/);
+    const amount = amtMatch ? parseInt(amtMatch[1], 10) : 0;
+    if (amount >= 100) {
+      const fromMatch = expanded.match(/([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(?:дан|dan)\b/i);
+      const from = fromMatch ? bzFormatPersonName(fromMatch[1]) : "";
+      const newBal = getCashBalance() + amount;
+      setCashBalance(newBal);
+      addCashInRecord(amount, from, "AI Agent", getPurchaseDate(), newBal);
       updateStats();
+      updateDashboard();
       bzHaptic("success");
-      return `✅ <b>${esc(p.name)}</b> (${fmt(p.totalPrice)} сўм) savatga muvaffaqiyatli qo'shildi!<br>Joriy savatcha jami: <b>${fmt(cashItems.reduce((s,i)=>s+i.totalPrice,0))} сўм</b>`;
+      return `💵 Kassaga <b>+${fmt(amount)} сўм</b>${from ? ` (👤 ${esc(from)})` : ""} qo'shildi!<br>Joriy kassa: <b>${fmt(newBal)} сўм</b>`;
     }
   }
 
-  // 2. BUYRUQ: Qarz qo'shish (kimligini avtomatik aniqlash bilan)
-  if (/qarz|қарз/i.test(q) && /qo'?sh|қўш|yoz|ёз|berdim|бердим|berildi|берилди|oldi|олди/i.test(q)) {
-    const clean = q.replace(/qarzga|қарзга|qarz|қарз|qo'?shildi|қўшилди|qo'?sh|қўш|yozildi|ёзилди|yozib\s*qo'?y|ёзиб\s*қўй|yoz|ёз|ёзинг|berildi|берилди|berdim|бердим|oldi|олди/gi, "").trim();
+  // 4. QARZ TO'LASH (qisman yoki to'liq, FIFO)
+  if (/qarz|қарз/i.test(q) && /to'?la|тўла|yop|ёп|uzdi|узди|qaytar|қайтар/i.test(q)) {
+    const amtMatch = expanded.replace(/(\d)\s+(?=\d{3}\b)/g, "$1").match(/\b(\d{3,})\b/);
+    const payAmt = amtMatch ? parseInt(amtMatch[1], 10) : 0;
+    if (payAmt >= 100) {
+      loadAllDebts();
+      const fromCash = !/kassadan\s*emas|кассадан\s*эмас|boshqa|бошқа/i.test(q);
+      const cQ = bzCanonicalName(expanded);
+      let targetWho = "";
+      const uniqueDebtors = [...new Set(allDebtsArray.map(d => (d.who || "").trim()).filter(Boolean))];
+      const matchedDebtor = uniqueDebtors
+        .sort((a, b) => b.length - a.length)
+        .find(w => cQ.includes(bzCanonicalName(w)));
+      if (matchedDebtor) {
+        targetWho = matchedDebtor;
+      } else {
+        const whoM = expanded.match(/([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(?:га|ga|ка|ka|қа|qa|дан|dan)\b/i);
+        if (whoM) targetWho = bzFormatPersonName(whoM[1]);
+        else if (uniqueDebtors.length === 1) targetWho = uniqueDebtors[0];
+      }
+
+      const cTarget = bzCanonicalName(targetWho);
+      const candidates = allDebtsArray
+        .filter(d => cTarget ? bzCanonicalName(d.who) === cTarget : true)
+        .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+      if (!candidates.length) {
+        return targetWho ? `⚠️ <b>${esc(targetWho)}</b> bo'yicha faol qarz topilmadi.` : "⚠️ Faol qarzlar topilmadi.";
+      }
+
+      let rem = payAmt;
+      let totalPaid = 0;
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      const pays = getDebtPayments();
+      const paidDetails = [];
+
+      for (const d of candidates) {
+        if (rem <= 0) break;
+        const idx = allDebtsArray.indexOf(d);
+        if (idx < 0) continue;
+        const chunk = Math.min(rem, d.totalPrice || 0);
+        if (chunk <= 0) continue;
+        const isFull = chunk === d.totalPrice;
+        const rec = {
+          id: bzNextId(),
+          debtId: d.id,
+          debtName: d.name,
+          who: d.who || targetWho || "",
+          market: d.market || "",
+          amount: chunk,
+          fromCash,
+          date: getPurchaseDate(),
+          time: timeStr,
+          note: "AI Agent",
+          fullPaid: isFull
+        };
+        if (typeof bzSaveDebtPayment === "function") bzSaveDebtPayment(rec);
+        pays.unshift(rec);
+        totalPaid += chunk;
+        rem -= chunk;
+
+        if (isFull) {
+          allDebtsArray.splice(idx, 1);
+          if (typeof bzDeleteDebt === "function") bzDeleteDebt(d);
+          paidDetails.push(`✅ ${esc(d.name)} — ${fmt(chunk)} сўм (yopildi)`);
+        } else {
+          d.originalAmount = d.originalAmount || d.totalPrice;
+          d.paidAmount = (d.paidAmount || 0) + chunk;
+          d.totalPrice = d.totalPrice - chunk;
+          const prevPays = Array.isArray(d.payments) ? d.payments : Object.values(d.payments || {});
+          d.payments = [...prevPays, rec];
+          if (typeof bzSaveDebt === "function") bzSaveDebt(d);
+          paidDetails.push(`💵 ${esc(d.name)} — ${fmt(chunk)} сўм (qoldi: ${fmt(d.totalPrice)} сўм)`);
+        }
+      }
+
+      if (totalPaid > 0) {
+        saveDebtPayments(pays);
+        saveAllDebtsToStorage();
+        if (fromCash) setCashBalance(getCashBalance() - totalPaid);
+        renderAllDebts();
+        renderSupplierQuickChips();
+        updateStats();
+        updateDashboard();
+        bzHaptic("success");
+        return `✅ <b>${targetWho ? esc(targetWho) + " — " : ""}${fmt(totalPaid)} сўм</b> qarz to'landi${fromCash ? " (kassadan)" : ""}:<br>${paidDetails.join("<br>")}${rem > 0 ? `<br><i>Ortiqcha summa: ${fmt(rem)} сўм</i>` : ""}`;
+      }
+    }
+  }
+
+  // 5. QARZ QO'SHISH (tovarli yoki tovarsiz pul qarzi, ismni avtomatik aniqlash bilan)
+  if (/qarz|қарз/i.test(q) && /(?:^|[\s,])(?:qo'?sh(?:ib\s*qo'?y|ildi)?|қўш(?:иб\s*қўй|илди)?|yoz(?:ib\s*qo'?y|ildi|ing)?|ёз(?:иб\s*қўй|илди|инг)?|berdim|бердим|berildi|берилди|oldim|олдим|oldi|олди|olindi|олинди|\+)(?=[\s,]|$)/i.test(q)) {
+    const clean = expanded
+      .replace(/(?:^|[\s,])(?:qarzga|қарзга|qarzni|қарзни|qarz|қарз|qo'?shib\s*qo'?y|қўшиб\s*қўй|qo'?shildi|қўшилди|qo'?sh|қўш|yozildi|ёзилди|yozib\s*qo'?y|ёзиб\s*қўй|yozing|ёзинг|yoz|ёз|berildi|берилди|berdim|бердим|oldim|олдим|oldi|олди|olindi|олинди|\+)(?=[\s,;]|$)/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
     const extracted = bzExtractDebtWhoFromText(clean, true);
     const parseTarget = extracted ? extracted.cleanText : clean;
-    const p = parse(parseTarget);
+    let p = parse(parseTarget);
+    let who = extracted && extracted.who ? extracted.who : "";
+
+    // Tovarsiz pul qarzi: "Aliga 50000", "Али акадан 200000" (lekin "Паприка 50000" tovar bo'lib qolsin)
+    if (p && !p.kg && !who) {
+      const mCash = p.name.match(/^([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(дан|dan|га|ga|ка|ka|қа|qa)$/i);
+      if (mCash) {
+        const stem = mCash[1].trim();
+        const suf = mCash[2].toLowerCase();
+        const cStem = bzCanonicalName(stem);
+        const isKnown = bzCollectKnownDebtPeople().some(per => bzCanonicalName(per.name) === cStem);
+        if (isKnown || suf === "dan" || suf === "дан" || suf === "ga" || suf === "га") {
+          who = bzFormatPersonName(stem);
+          p.name = "Қарз";
+        }
+      }
+    }
+    if (!p) {
+      const cashOnly = clean.replace(/(\d)\s+(?=\d{3}\b)/g, "$1").match(/^([A-Za-zА-Яа-яЁёЎҚҒҲўқғҳ'ʻʼ`-]+(?:\s+(?:ака|опа|ука|aka|opa|uka))?)(?:дан|dan|га|ga|ка|ka|қа|qa)?\s+(\d{3,})$/i);
+      if (cashOnly) {
+        who = bzFormatPersonName(cashOnly[1]);
+        const amt = parseInt(cashOnly[2], 10);
+        if (amt > 0) p = { name: "Қарз", kg: null, unit: null, unitPrice: null, totalPrice: amt };
+      }
+    }
+
     if (p) {
       const mkt = getMarket();
-      let who = extracted && extracted.who ? extracted.who : "";
-      if (!who) {
+      if (!who && p.name !== "Қарз") {
         const pred = bzPredictDebtWhoByItem(p.name, mkt);
         who = pred ? pred.who : "";
       }
       loadAllDebts();
       const newDebt = {
         ...p,
-        date: today(),
+        date: getPurchaseDate(),
         who,
         market: mkt,
         savedAt: today(),
         id: bzNextId()
       };
+      if (typeof bzSaveDebt === "function") bzSaveDebt(newDebt);
       allDebtsArray.push(newDebt);
       saveAllDebtsToStorage();
-      if (who) bzLearnDebtWho(p.name, who, mkt);
-      if (typeof bzSaveDebt === "function") bzSaveDebt(newDebt);
+      if (who && p.name !== "Қарз") bzLearnDebtWho(p.name, who, mkt);
       renderAllDebts();
       renderSupplierQuickChips();
       updateStats();
@@ -4015,17 +4271,175 @@ async function bzProcessAiAgent(query) {
     }
   }
 
-  // 3. SAVOL: Bugungi holat va xulosalar
+  // 6. BITTA YOKI BIR NECHTA TOVAR / QO'SHIMCHA XARAJAT QO'SHISH
+  const hasAddVerb = /(?:^|[\s,;])(?:qo'?sh(?:ib\s*qo'?y|ildi)?|қўш(?:иб\s*қўй|илди)?|yoz(?:ib\s*qo'?y|ildi|ing)?|ёз(?:иб\s*қўй|илди|инг)?|olindi|олинди|oldim|олдим|oldi|олди|berdim|бердим|ketdi|кетди|плюс|\+)(?=[\s,;]|$)/i.test(q);
+  const hasMultiSep = /[,;\n]/.test(expanded);
+  if (!/qarz|қарз|zakaz|заказ|kassa|касса/i.test(q) && (hasAddVerb || hasMultiSep)) {
+    const rawSegs = expanded.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+    const addedCash = [];
+    const addedExtra = [];
+    rawSegs.forEach(seg => {
+      const cleaned = seg
+        .replace(/(?:^|\s)(?:naqdga|нақдга|kartaga|картага|naqd|нақд|karta|карта|qo'?shib\s*qo'?y|қўшиб\s*қўй|qo'?shildi|қўшилди|qo'?sh|қўш|yozildi|ёзилди|yozib\s*qo'?y|ёзиб\s*қўй|yozing|ёзинг|yoz|ёз|olindi|олинди|oldim|олдим|oldi|олди|berdim|бердим|ketdi|кетди|плюс|\+|qil)(?=\s|$)/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const p = parse(cleaned);
+      if (!p) return;
+      if (bzIsExtraExpenseLabel(p.name)) {
+        const label = p.name.charAt(0).toUpperCase() + p.name.slice(1);
+        extraExpenses.push({ id: bzNextId(), label, amount: p.totalPrice, date: getPurchaseDate() });
+        addedExtra.push({ label, amount: p.totalPrice });
+      } else {
+        p.seq = itemSeq++;
+        p.market = getMarket();
+        p.date = getPurchaseDate();
+        cashItems.push(p);
+        addedCash.push(p);
+      }
+    });
+    if (addedCash.length || addedExtra.length) {
+      if (addedCash.length) renderCash();
+      if (addedExtra.length) renderExtraExpenses();
+      updateStats();
+      bzHaptic("success");
+      let msg = "";
+      if (addedCash.length) {
+        msg += `✅ <b>Savatga qo'shildi (${addedCash.length} ta):</b><br>` +
+          addedCash.map(p => `• ${esc(p.name)}${p.kg ? " " + esc(formatQty(p)) : ""} — ${fmt(p.totalPrice)} сўм`).join("<br>");
+      }
+      if (addedExtra.length) {
+        msg += (msg ? "<br>" : "") + `🚚 <b>Qo'shimcha xarajat (${addedExtra.length} ta):</b><br>` +
+          addedExtra.map(x => `• ${esc(x.label)} — ${fmt(x.amount)} сўм`).join("<br>");
+      }
+      const cartSum = cashItems.reduce((s, i) => s + i.totalPrice, 0) + extraExpenses.reduce((s, x) => s + (x.amount || 0), 0);
+      msg += `<br>Joriy savat + qo'shimcha: <b>${fmt(cartSum)} сўм</b>`;
+      return msg;
+    }
+  }
+
+  // 7. HISOBOT EKSPORT (PDF / EXCEL)
+  if (/eksport|экспорт|pdf|пдф|excel|эксель|csv|hisobot.*yukla|хисобот.*юкла/i.test(q)) {
+    setTimeout(() => { openReportModal('month'); }, 400);
+    return "📑 <b>Молиявий ҳисобот экспорт ойнаси очилди!</b><br>Ушбу ойнадан харажатлар ва қарзларни PDF ёки Excel (CSV) форматида юклаб олишингиз мумкин.";
+  }
+
+  // 8. QARZLAR TAHLILI (aniq shaxs, bugungi qarz yoki hammasi — umumiy "bugun"dan oldin!)
+  if (/qarz|қарз|kimda|кимда|qarzdor/i.test(q)) {
+    if (!debts.length) return "🎉 Ajoyib! Hozirda hech qanday qarzdorlik mavjud emas.";
+    const cQ = bzCanonicalName(q);
+    const uniqueDebtors = [...new Set(debts.map(d => (d.who || "").trim()).filter(Boolean))];
+    const matchedWho = uniqueDebtors
+      .sort((a, b) => b.length - a.length)
+      .find(w => bzCanonicalName(w).length >= 2 && cQ.includes(bzCanonicalName(w)));
+    if (matchedWho) {
+      const pDebts = debts.filter(d => bzCanonicalName(d.who) === bzCanonicalName(matchedWho));
+      const sum = pDebts.reduce((s, d) => s + (d.totalPrice || 0), 0);
+      const rows = pDebts.slice(0, 8).map(d => `• ${esc(d.name)}${d.kg ? " " + esc(formatQty(d)) : ""} — ${fmt(d.totalPrice)} сўм (${fmtD(d.date)})`).join("<br>");
+      return `<b>👤 ${esc(matchedWho)} — jami qarz: <span style="color:var(--red)">${fmt(sum)} сўм</span></b> (${pDebts.length} ta):<br><br>${rows}`;
+    }
+    const totalDebt = debts.reduce((s, d) => s + (d.totalPrice || 0), 0);
+    if (/bugun|бугун/i.test(q)) {
+      const todayDebts = debts.filter(d => d.date === t);
+      const tSum = todayDebts.reduce((s, d) => s + (d.totalPrice || 0), 0);
+      return `<b>📋 Bugungi qarzlar:</b><br>• Bugun yozilgan: <b>${fmt(tSum)} сўм</b> (${todayDebts.length} ta)<br>• Eski qarzlar: <b>${fmt(totalDebt - tSum)} сўм</b><br>• Jami faol qarz: <b style="color:var(--red)">${fmt(totalDebt)} сўм</b>`;
+    }
+    const whoMap = {};
+    debts.forEach(d => {
+      const w = d.who ? d.who.trim() : "Noma'lum";
+      whoMap[w] = (whoMap[w] || 0) + (d.totalPrice || 0);
+    });
+    const topDebtors = Object.entries(whoMap).sort((a, b) => b[1] - a[1]);
+    const debtDetails = topDebtors.slice(0, 5).map(([name, sum]) => `• 👤 <b>${esc(name)}:</b> ${fmt(sum)} сўм`).join("<br>");
+    return `<b>📋 Qarzdorlik tahlili:</b><br><br>• <b>Jami qarz:</b> <span style="color:var(--red);font-weight:700">${fmt(totalDebt)} сўм</span> (${debts.length} ta yozuv)<br>• <b>Asosiy qarzdorlar:</b><br>${debtDetails}`;
+  }
+
+  // 9. ANIQ TOVAR NARX TARIXI (oflayn)
+  if (/narx|нарх|necha\s*pul|неча\s*пул|qancha\s*edi|қанча\s*эди|qimmat|қиммат|arzon|арзон|oxirgi\s*marta|охирги\s*марта/i.test(q)) {
+    const cQ = bzCanonicalName(q);
+    const allNames = new Set();
+    hist.forEach(e => [...(e.cashItems || []), ...(e.cardItems || [])].forEach(it => { if (it && it.name) allNames.add(it.name.trim()); }));
+    const matchedName = [...allNames]
+      .sort((a, b) => b.length - a.length)
+      .find(n => {
+        const cn = bzCanonicalName(n);
+        return cn.length >= 2 && cQ.includes(cn);
+      });
+    if (matchedName) {
+      const cTarget = bzCanonicalName(matchedName);
+      const recs = [];
+      sortHistoryDesc([...hist]).forEach(e => {
+        [...(e.cashItems || []), ...(e.cardItems || [])].forEach(it => {
+          if (it && it.name && bzCanonicalName(it.name) === cTarget) {
+            recs.push({ price: it.unitPrice || it.totalPrice, unit: it.unitPrice ? itemUnit(it) : "", date: e.date, market: e.market || "—", total: it.totalPrice || 0 });
+          }
+        });
+      });
+      if (recs.length) {
+        const latest = recs[0];
+        const prev = recs[1];
+        const prices = recs.map(r => r.price).filter(p => p > 0);
+        const minP = Math.min(...prices), maxP = Math.max(...prices);
+        const sumAll = recs.reduce((s, r) => s + r.total, 0);
+        let deltaHtml = "";
+        if (prev && prev.price > 0) {
+          const diff = latest.price - prev.price;
+          const pct = Math.round((Math.abs(diff) / prev.price) * 100);
+          deltaHtml = diff > 0 ? `<br>• O'zgarish: <b style="color:var(--red)">📈 +${fmt(diff)} сўм (+${pct}%)</b>` : diff < 0 ? `<br>• O'zgarish: <b style="color:var(--green)">📉 ${fmt(diff)} сўм (-${pct}%)</b>` : `<br>• O'zgarish: <b style="color:var(--blue)">➡️ O'zgarmagan</b>`;
+        }
+        return `<b>📈 ${esc(matchedName)} narx tarixi:</b><br>• Oxirgi narx: <b>${fmt(latest.price)} сўм${latest.unit ? "/" + esc(latest.unit) : ""}</b> (${fmtD(latest.date)} · ${esc(latest.market)})${deltaHtml}<br>• Oraliq: ${fmt(minP)} — ${fmt(maxP)} сўм<br>• Jami sarflangan: <b>${fmt(sumAll)} сўм</b> (${recs.length} marta)`;
+      }
+    }
+  }
+
+  // 10. DAVR BO'YICHA XARAJAT (kecha, hafta, shu oy, o'tgan oy, aniq sana)
+  if (/kecha|кеча|hafta|ҳафта|shu\s*oy|шу\s*ой|oylik|ойлик|o'?tgan\s*oy|ўтган\s*ой|\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}/i.test(q)) {
+    const now = new Date();
+    let label = "", filtered = [];
+    const hint = bzAiParseDateHint(q);
+    if (hint) {
+      label = hint.label;
+      filtered = hist.filter(e => e.date === hint.date);
+    } else if (/hafta|ҳафта/i.test(q)) {
+      const cut = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7));
+      label = "Oxirgi 7 kun (" + fmtD(cut) + " — " + fmtD(t) + ")";
+      filtered = hist.filter(e => e.date && e.date >= cut);
+    } else if (/o'?tgan\s*oy|ўтган\s*ой/i.test(q)) {
+      const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const ym = `${lm.getFullYear()}-${String(lm.getMonth() + 1).padStart(2, "0")}`;
+      label = fmtMonth(ym);
+      filtered = hist.filter(e => e.date && e.date.startsWith(ym));
+    } else {
+      const ym = t.slice(0, 7);
+      label = "Shu oy (" + fmtMonth(ym) + ")";
+      filtered = hist.filter(e => e.date && e.date.startsWith(ym));
+    }
+    if (!filtered.length) return `📅 <b>${esc(label)}</b> uchun xarajatlar topilmadi.`;
+    const total = filtered.reduce((s, e) => s + entryTotalSpent(e), 0);
+    const extras = filtered.reduce((s, e) => s + (e.extraTotal || 0), 0);
+    const mkts = {}, items = {};
+    filtered.forEach(e => {
+      mkts[e.market || "Boshqa"] = (mkts[e.market || "Boshqa"] || 0) + entryTotalSpent(e);
+      [...(e.cashItems || []), ...(e.cardItems || [])].forEach(i => { if (i && i.name) items[i.name] = (items[i.name] || 0) + (i.totalPrice || 0); });
+    });
+    const topMkt = Object.entries(mkts).sort((a, b) => b[1] - a[1])[0];
+    const top3 = Object.entries(items).sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([n, s]) => `• ${esc(n)} — ${fmt(s)} сўм`).join("<br>");
+    return `<b>📅 ${esc(label)}:</b><br>• Jami xarajat: <b>${fmt(total)} сўм</b> (${filtered.length} ta bozor safari)${extras > 0 ? `<br>• Shundan qo'shimcha: ${fmt(extras)} сўм` : ""}<br>• Eng ko'p bozor: <b>${esc(topMkt ? topMkt[0] : "—")}</b>${top3 ? `<br><br><b>Top tovarlar:</b><br>${top3}` : ""}`;
+  }
+
+  // 11. BUGUNGI UMUMIY HOLAT
   if (/bugun|бугун|holat|ҳисобот|hisobot|qoldiq|қолдиқ|kassa|касса|balans|баланс/i.test(q)) {
     const todayHist = hist.filter(e => e.date === t);
-    const todaySpend = todayHist.reduce((s,e) => s + entryTotalSpent(e), 0);
-    const cartCash = cashItems.reduce((s,i)=>s+i.totalPrice,0);
-    const cartExtra = extraExpenses.reduce((s,x)=>s+(x.amount||0),0);
+    const todaySpend = todayHist.reduce((s, e) => s + entryTotalSpent(e), 0);
+    const todayIn = getCashInLog().filter(c => c.date === t).reduce((s, c) => s + (+c.amount || 0), 0);
+    const cartCash = cashItems.reduce((s, i) => s + i.totalPrice, 0);
+    const cartExtra = extraExpenses.reduce((s, x) => s + (x.amount || 0), 0);
     const totalRem = cashBal - cartCash - cartExtra;
 
     return `
       <b>📊 Bugungi umumiy moliyaviy holat:</b><br><br>
       • 💵 <b>Kassa balansi:</b> ${fmt(cashBal)} сўм<br>
+      ${todayIn > 0 ? `• ➕ <b>Bugungi kirim:</b> +${fmt(todayIn)} сўм<br>` : ""}
       • 🛒 <b>Hozirgi savatchada:</b> ${cashItems.length} ta tovar (${fmt(cartCash)} сўм)<br>
       ${cartExtra > 0 ? `• 🚚 <b>Qo'shimcha xarajat:</b> ${extraExpenses.length} ta (${fmt(cartExtra)} сўм)<br>` : ""}
       • 📅 <b>Bugun tugatilgan xarajat:</b> ${fmt(todaySpend)} сўм<br>
@@ -4033,85 +4447,47 @@ async function bzProcessAiAgent(query) {
     `;
   }
 
-  // 5. SAVOL: Qarzlar tahlili
-  if (/qarz|қарз|kimda|кимда|qarzdor/i.test(q)) {
-    if (!debts.length) {
-      return "🎉 Ajoyib! Hozirda hech qanday qarzdorlik mavjud emas.";
-    }
-    const totalDebt = debts.reduce((s,d)=>s+(d.totalPrice||0),0);
-    const whoMap = {};
-    debts.forEach(d => {
-      const w = d.who ? d.who.trim() : "Noma'lum";
-      whoMap[w] = (whoMap[w] || 0) + (d.totalPrice || 0);
-    });
-    const topDebtors = Object.entries(whoMap).sort((a,b)=>b[1]-a[1]);
-    let debtDetails = topDebtors.slice(0, 4).map(([name, sum]) => `• 👤 <b>${esc(name)}:</b> ${fmt(sum)} сўм`).join("<br>");
-
-    return `
-      <b>📋 Qarzdorlik tahlili:</b><br><br>
-      • <b>Jami qarz:</b> <span style="color:var(--red);font-weight:700">${fmt(totalDebt)} сўм</span> (${debts.length} ta tovar)<br>
-      • <b>Asosiy qarzdorlar:</b><br>${debtDetails}<br><br>
-      <i>💡 Maslahat: 'Қарзлар' bo'limida belgilangan qarzlar summasini alohida kuzatishingiz mumkin.</i>
-    `;
-  }
-
-  // 6. SAVOL: Bozorlar va tochkalar tahlili
-  if (/bozor|бозор|tochka|точка|qayer|қайер|arzon|арзон/i.test(q)) {
-    if (!hist.length) {
-      return "Tarixda hali xaridlar mavjud emas. Bir necha xaridlardan so'ng to'liq tahlil bera olaman.";
-    }
+  // 12. BOZORLAR VA TOCHKALAR TAHLILI
+  if (/bozor|бозор|tochka|точка|qayer|қайер/i.test(q)) {
+    if (!hist.length) return "Tarixda hali xaridlar mavjud emas. Bir necha xaridlardan so'ng to'liq tahlil bera olaman.";
     const mktMap = {};
     hist.forEach(e => {
       const m = e.market || "Boshqa";
       mktMap[m] = (mktMap[m] || 0) + entryTotalSpent(e);
     });
-    const sorted = Object.entries(mktMap).sort((a,b)=>b[1]-a[1]);
+    const sorted = Object.entries(mktMap).sort((a, b) => b[1] - a[1]);
     const top = sorted[0];
-    const totalAll = Object.values(mktMap).reduce((a,b)=>a+b,0);
+    const totalAll = Object.values(mktMap).reduce((a, b) => a + b, 0);
     const pct = totalAll > 0 ? Math.round((top[1] / totalAll) * 100) : 0;
-
-    let list = sorted.map(([m, s]) => `• 📍 <b>${esc(m)}:</b> ${fmt(s)} сўм (${totalAll > 0 ? Math.round((s/totalAll)*100) : 0}%)`).join("<br>");
-
-    return `
-      <b>📍 Savdo nuqtalari (Bozorlar) tahlili:</b><br><br>
-      Eng ko'p mablag' <b>${esc(top[0])}</b> bozoriga sarflangan (${fmt(top[1])} сўм, umumiy xarajatning ${pct}% qismi).<br><br>
-      <b>Tochkalar bo'yicha taqsimot:</b><br>${list}
-    `;
+    const list = sorted.map(([m, s]) => `• 📍 <b>${esc(m)}:</b> ${fmt(s)} сўм (${totalAll > 0 ? Math.round((s / totalAll) * 100) : 0}%)`).join("<br>");
+    return `<b>📍 Savdo nuqtalari (Bozorlar) tahlili:</b><br><br>Eng ko'p mablag' <b>${esc(top[0])}</b> bozoriga sarflangan (${fmt(top[1])} сўм, umumiy xarajatning ${pct}% qismi).<br><br><b>Tochkalar bo'yicha taqsimot:</b><br>${list}`;
   }
 
-  // 7. SAVOL: Narxlar va tavsiyalar
-  if (/tavsiya|тавсия|nima|maslahat|keyingi|rejala/i.test(q)) {
+  // 13. TAVSIYALAR
+  if (/tavsiya|тавсия|nima\s+ol|maslahat|keyingi|rejala/i.test(q)) {
     const items = {};
     hist.forEach(e => {
-      [...(e.cashItems||[]), ...(e.cardItems||[])].forEach(i => {
-        if (!i.name) return;
+      [...(e.cashItems || []), ...(e.cardItems || [])].forEach(i => {
+        if (!i || !i.name) return;
         items[i.name] = (items[i.name] || 0) + 1;
       });
     });
-    const frequent = Object.entries(items).sort((a,b)=>b[1]-a[1]).slice(0, 4);
-    if (!frequent.length) {
-      return "💡 Muntazam xaridlaringiz shakllangach, bu yerda shaxsiy tavsiyalarni ko'rsataman.";
-    }
+    const frequent = Object.entries(items).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    if (!frequent.length) return "💡 Muntazam xaridlaringiz shakllangach, bu yerda shaxsiy tavsiyalarni ko'rsataman.";
     const str = frequent.map(([n, c]) => `• 🛒 <b>${esc(n)}</b> (${c} marta xarid qilingan)`).join("<br>");
-    return `
-      <b>💡 Sizning eng doimiy xaridlaringiz:</b><br><br>
-      ${str}<br><br>
-      Bozorga borishdan oldin ushbu mahsulotlarning zaxirasini tekshirib olishingizni maslahat beraman.
-    `;
+    return `<b>💡 Sizning eng doimiy xaridlaringiz:</b><br><br>${str}<br><br>Bozorga borishdan oldin ushbu mahsulotlarning zaxirasini tekshirib olishingizni maslahat beraman.`;
   }
 
-  // 8. BUYRUQ: Hisobot eksport / PDF / Excel
-  if (/eksport|экспорт|pdf|пдф|excel|эксель|csv|hisobot.*yukla|хисобот.*юкла/i.test(q)) {
-    setTimeout(() => {
-      openReportModal('month');
-    }, 400);
-    return "📑 <b>Молиявий ҳисобот экспорт ойнаси очилди!</b><br>Ушбу ойнадан харажатлар ва қарзларни PDF (чоп этиш / PDF сақлаш) ёки Excel (CSV) форматида юклаб олишингиз мумкин.";
-  }
-
-  // 9. Tashqi Generativ LLM (agar API kaliti saqlangan bo'lsa)
+  // 14. TASHQI GENERATIV LLM (agar API kaliti saqlangan bo'lsa)
   const aiKey = localStorage.getItem("bz_ai_key");
   if (aiKey) {
     try {
+      const todaySpend = hist.filter(e => e.date === t).reduce((s, e) => s + entryTotalSpent(e), 0);
+      const pendingOrders = getOrders().filter(o => !o.done).length;
+      const debtByWho = {};
+      debts.forEach(d => { const w = d.who || "Noma'lum"; debtByWho[w] = (debtByWho[w] || 0) + (d.totalPrice || 0); });
+      const recentHist = sortHistoryDesc([...hist]).slice(0, 5).map(e => `${e.date} ${e.market}: ${entryTotalSpent(e)} so'm`).join("; ");
+      const debtSummary = Object.entries(debtByWho).slice(0, 6).map(([w, s]) => `${w}: ${s} so'm`).join("; ") || "yo'q";
       const res = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
@@ -4122,35 +4498,39 @@ async function bzProcessAiAgent(query) {
         },
         body: JSON.stringify({
           model: "claude-sonnet-4-6",
-          max_tokens: 300,
+          max_tokens: 350,
           messages: [{
             role: "user",
-            content: `Sen "Bozorlik" nomli bozor xarajatlari va qarz hisobchisi ilovasining aqlli AI assistentisan.
-Foydalanuvchi ma'lumotlari:
-- Naqd kassa: ${cashBal} so'm
-- Karta kassa: ${cardBal} so'm
-- Jami qarzlar soni: ${debts.length} ta
-- Tarixdagi xaridlar: ${hist.length} ta
-Foydalanuvchi savoli: "${query}".
+            content: `Sen "Bozorlik" tsex bozor xarajatlari ilovasining aqlli AI assistentisan.
+Ma'lumotlar:
+- Naqd kassa: ${cashBal} so'm, Karta: ${cardBal} so'm
+- Bugungi xarajat: ${todaySpend} so'm
+- Bajarilmagan zakazlar: ${pendingOrders} ta
+- Faol qarzlar: ${debtSummary}
+- Oxirgi 5 xarid: ${recentHist || "yo'q"}
+Savol: "${query}".
 O'zbek tilida qisqa, aniq va do'stona javob ber.`
           }]
         })
       });
-      const data = await res.json();
-      const txt = data.content?.[0]?.text;
-      if (txt) return txt.replace(/\n/g, "<br>");
+      if (res.ok) {
+        const data = await res.json();
+        const txt = data.content?.[0]?.text;
+        if (txt) return esc(txt).replace(/\n/g, "<br>");
+      }
     } catch(err) {}
   }
 
-  // Standart yordam
+  // 15. STANDART YORDAM
   return `
-    Men sizning <b>Bozorlik AI Agenti</b>zman! 🤖<br><br>
+    Men <b>Bozorlik AI Agenti</b>man! 🤖<br><br>
     Quyidagi buyruq yoki savollarni berishingiz mumkin:<br>
-    • <i>"Bugungi holat"</i> — kassa va bugungi xarajatlar<br>
-    • <i>"Qarzlar tahlili"</i> — qarzlar kimda qancha<br>
-    • <i>"Bozorlar tahlili"</i> — qaysi tochkaga ko'p sarflangan<br>
-    • <i>"Naqdga Go'sht 120000 qo'sh"</i> — to'g'ridan-to'g'ri tovar qo'shish<br>
-    • <i>"Aliga 50000 qarz yoz"</i> — tezkor qarz yozish
+    • <i>"Rahbardan 2 million kassa qo'sh"</i> — kassaga kirim<br>
+    • <i>"Zakazga un 5qop, piyoz 30kg qo'sh"</i> — zakaz qo'shish<br>
+    • <i>"Go'sht 5kg 500000, yo'l kira 30000 qo'sh"</i> — ko'p tovar + qo'shimcha xarajat<br>
+    • <i>"Aliga 50000 qarz yoz"</i> / <i>"Ali akaga 200000 qarz to'ladim"</i><br>
+    • <i>"Bugungi sverka"</i> / <i>"Sverkani Telegramga yubor"</i><br>
+    • <i>"Go'sht oxirgi marta necha pul edi?"</i> / <i>"Shu hafta qancha sarfladim?"</i>
   `;
 }
 

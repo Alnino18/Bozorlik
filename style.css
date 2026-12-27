@@ -1150,6 +1150,42 @@ body.dark .h-btn.ai-pill {
   background: var(--surface);
 }
 .ai-input-bar .field { margin-bottom: 0; flex: 1; }
+.ai-head-actions { display: flex; align-items: center; gap: 6px; }
+.ai-icon-btn {
+  border: none;
+  background: var(--bg);
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  font-size: .95rem;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ai-icon-btn:active { opacity: .65; }
+.ai-settings-panel {
+  padding: 10px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-inline-btn {
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--blue);
+  color: #fff;
+  font-size: .76rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ai-inline-btn:active { opacity: .75; }
 
 /* ── REPORT EXPORT MODAL & PRINT STYLES ── */
 .report-modal-box {
